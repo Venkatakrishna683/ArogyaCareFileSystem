@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "703237948577",
+    "project_id": "arogyacare-9b447",
+    "storage_bucket": "arogyacare-9b447.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:703237948577:android:8cc93190076f8d98b75ce0",
+        "android_client_info": {
+          "package_name": "com.arogya.care.arogya_care_file_system"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALztIv5VEOO9dFTS98_rUqp3NBiRn7wXk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

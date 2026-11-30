@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'firebase_options.dart';
 import 'login_screen.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
   runApp(const ArogyaApp());
 }
 
@@ -34,6 +41,25 @@ class _LanguageScreenState extends State<LanguageScreen> {
     {'name': 'हिन्दी', 'sub': 'Hindi'},
     {'name': 'English', 'sub': 'English'},
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLanguage();
+  }
+
+  Future<void> _loadLanguage() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('locale');
+    if (saved != null) {
+      setState(() => selected = saved);
+    }
+  }
+
+  Future<void> _saveLanguage() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('locale', selected);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -131,7 +157,9 @@ class _LanguageScreenState extends State<LanguageScreen> {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: () {
+                  onPressed: () async {
+                    await _saveLanguage();
+                    if (!context.mounted) return;
                     Navigator.push(
                       context,
                       MaterialPageRoute(
