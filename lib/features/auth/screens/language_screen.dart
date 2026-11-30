@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/app_text_styles.dart';
-import '../../../core/widgets/primary_button.dart';
 import '../providers/auth_provider.dart';
 
 class LanguageScreen extends StatelessWidget {
@@ -12,50 +10,150 @@ class LanguageScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AuthProvider>();
-    final langs = ['Telugu', 'English', 'Hindi', 'Kannada'];
-    final icons = ['త', 'A', 'ह', 'ಕ'];
+
+    // FIX 1 - Order marchanu: 【entity-Figma¦canonical_name=Figma】 F01 lo English paina undhi
+    // Mundhu: ['Telugu', 'English', 'Hindi', 'Kannada']
+    // Ippudu: ['English', 'Telugu', 'Hindi', 'Kannada']
+    final langs = [
+      {'name': 'English', 'native': 'English', 'icon': 'A'},
+      {'name': 'Telugu', 'native': 'తెలుగు', 'icon': 'త'},
+      {'name': 'Hindi', 'native': 'हिन्दी', 'icon': 'ह'},
+      {'name': 'Kannada', 'native': 'ಕನ್ನಡ', 'icon': 'ಕ'},
+    ];
 
     return Scaffold(
+      backgroundColor: const Color(0xFFF6F9F9),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 20),
-              const Text('ArogyaFile', style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: AppColors.teal)),
-              const Text('Mee Arogyam, Mee Chethilo', style: AppTextStyles.body),
-              const SizedBox(height: 30),
-              const Text('Mee Bhasha Enchukondi / Select Language', style: AppTextStyles.subHeading),
-              const SizedBox(height: 16),
-              Expanded(
-                child: GridView.builder(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12),
-                  itemCount: langs.length,
-                  itemBuilder: (c, i) {
-                    final selected = provider.selectedLanguage == langs[i];
-                    return GestureDetector(
-                      onTap: () => provider.setLanguage(langs[i]),
-                      child: Container(
+              // FIX 2 - Header marchanu: Second image la Logo + Help
+              // Mundhu: Pedda 'ArogyaFile' text + 'Mee Arogyam...' tagline
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
                         decoration: BoxDecoration(
-                          color: selected ? AppColors.teal : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: selected ? AppColors.teal : Colors.grey.shade300, width: 2),
+                          color: AppColors.teal,
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(icons[i], style: TextStyle(fontSize: 40, color: selected ? Colors.white : AppColors.navy, fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 8),
-                            Text(langs[i], style: TextStyle(fontSize: 18, color: selected ? Colors.white : AppColors.navy, fontWeight: FontWeight.bold)),
-                          ],
+                        child: const Icon(Icons.add, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'ArogyaFile',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0B2F3A),
                         ),
                       ),
-                    );
-                  },
+                    ],
+                  ),
+                  TextButton(
+                    onPressed: () {},
+                    child: const Text(
+                      'Help',
+                      style: TextStyle(
+                        color: AppColors.teal,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 28),
+
+              // FIX 3 - Title marchanu: Second image la English lo
+              // Mundhu: 'Mee Bhasha Enchukondi / Select Language'
+              const Text(
+                'Choose your language',
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0B2F3A),
                 ),
               ),
-              PrimaryButton(text: 'Continue  →', onPressed: () => context.go('/login')),
+              const SizedBox(height: 6),
+              const Text(
+                'Select the language you want to use.',
+                style: TextStyle(fontSize: 15, color: Colors.black54),
+              ),
+              const SizedBox(height: 20),
+
+              // FIX 4 - MAIN FIX: GridView -> List - Ikkade anni marchindi
+              // Mundhu: Expanded + GridView.builder (2 columns) - Height ekkuva, Continue meedha ki vachesindhi
+              // Ippudu: Column lo 4 chinna cards - Second image la
+              ...langs.map((lang) {
+                final selected = provider.selectedLanguage == lang['name'];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: InkWell(
+                    onTap: () {
+                      provider.setLanguage(lang['name']!);
+                      // FIX 5 - Continue button lekunda, tap cheste ne Login ki
+                      // Second image lo Continue button ledu
+                      context.go('/login');
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? const Color(0xFFD9EDEA)
+                            : const Color(0xFFE3F0EE),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AppColors.teal.withOpacity(selected ? 0.3 : 0.15),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          // Native script pedda ga - Telugu aithe 'తెలుగు'
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  lang['native']!,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0B2F3A),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  // Second image lo English kindha 'Selected' undhi
+                                  selected && lang['name'] == 'English'
+                                      ? 'Selected'
+                                      : lang['name']!,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right,
+                            color: AppColors.teal,
+                            size: 22,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
             ],
           ),
         ),
