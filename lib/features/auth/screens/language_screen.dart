@@ -11,9 +11,6 @@ class LanguageScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.watch<AuthProvider>();
 
-    // FIX 1 - Order marchanu: 【entity-Figma¦canonical_name=Figma】 F01 lo English paina undhi
-    // Mundhu: ['Telugu', 'English', 'Hindi', 'Kannada']
-    // Ippudu: ['English', 'Telugu', 'Hindi', 'Kannada']
     final langs = [
       {'name': 'English', 'native': 'English', 'icon': 'A'},
       {'name': 'Telugu', 'native': 'తెలుగు', 'icon': 'త'},
@@ -29,8 +26,6 @@ class LanguageScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // FIX 2 - Header marchanu: Second image la Logo + Help
-              // Mundhu: Pedda 'ArogyaFile' text + 'Mee Arogyam...' tagline
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -48,106 +43,60 @@ class LanguageScreen extends StatelessWidget {
                       const SizedBox(width: 8),
                       const Text(
                         'ArogyaFile',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0B2F3A),
-                        ),
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF0B2F3A)),
                       ),
                     ],
                   ),
                   TextButton(
                     onPressed: () {},
-                    child: const Text(
-                      'Help',
-                      style: TextStyle(
-                        color: AppColors.teal,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16,
-                      ),
-                    ),
+                    child: const Text('Help', style: TextStyle(color: AppColors.teal, fontWeight: FontWeight.w700, fontSize: 16)),
                   ),
                 ],
               ),
               const SizedBox(height: 28),
-
-              // FIX 3 - Title marchanu: Second image la English lo
-              // Mundhu: 'Mee Bhasha Enchukondi / Select Language'
-              const Text(
-                'Choose your language',
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF0B2F3A),
-                ),
-              ),
+              const Text('Choose your language', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Color(0xFF0B2F3A))),
               const SizedBox(height: 6),
-              const Text(
-                'Select the language you want to use.',
-                style: TextStyle(fontSize: 15, color: Colors.black54),
-              ),
+              const Text('Select the language you want to use.', style: TextStyle(fontSize: 15, color: Colors.black54)),
               const SizedBox(height: 20),
 
-              // FIX 4 - MAIN FIX: GridView -> List - Ikkade anni marchindi
-              // Mundhu: Expanded + GridView.builder (2 columns) - Height ekkuva, Continue meedha ki vachesindhi
-              // Ippudu: Column lo 4 chinna cards - Second image la
               ...langs.map((lang) {
                 final selected = provider.selectedLanguage == lang['name'];
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: InkWell(
-                    onTap: () {
+                    // FIXED - Idi main fix - Tap cheste 3 panulu jaragali
+                    onTap: () async {
+                      // 1. Language ni Provider lo set cheyyi - Preview kosam
                       provider.setLanguage(lang['name']!);
-                      // FIX 5 - Continue button lekunda, tap cheste ne Login ki
-                      // Second image lo Continue button ledu
-                      context.go('/login');
+                      // 2. FIXED - Phone lo SAVE cheyyi - Idi lekunda Home ki language velladu
+                      await provider.saveLocale();
+                      // 3. Appudu Login ki vellu
+                      if (context.mounted) context.go('/login');
                     },
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                       decoration: BoxDecoration(
-                        color: selected
-                            ? const Color(0xFFD9EDEA)
-                            : const Color(0xFFE3F0EE),
+                        color: selected ? const Color(0xFFD9EDEA) : const Color(0xFFE3F0EE),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: AppColors.teal.withOpacity(selected ? 0.3 : 0.15),
-                        ),
+                        border: Border.all(color: AppColors.teal.withOpacity(selected ? 0.3 : 0.15)),
                       ),
                       child: Row(
                         children: [
-                          // Native script pedda ga - Telugu aithe 'తెలుగు'
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  lang['native']!,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF0B2F3A),
-                                  ),
-                                ),
+                                Text(lang['native']!, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0B2F3A))),
                                 const SizedBox(height: 2),
                                 Text(
-                                  // Second image lo English kindha 'Selected' undhi
-                                  selected && lang['name'] == 'English'
-                                      ? 'Selected'
-                                      : lang['name']!,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.black54,
-                                  ),
+                                  selected ? 'Selected' : lang['name']!,
+                                  style: const TextStyle(fontSize: 13, color: Colors.black54),
                                 ),
                               ],
                             ),
                           ),
-                          const Icon(
-                            Icons.chevron_right,
-                            color: AppColors.teal,
-                            size: 22,
-                          ),
+                          const Icon(Icons.chevron_right, color: AppColors.teal, size: 22),
                         ],
                       ),
                     ),

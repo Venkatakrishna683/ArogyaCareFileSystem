@@ -1,23 +1,23 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/profile_model.dart';
 import '../services/auth_service.dart';
+import '../../../core/l10n/app_strings.dart';
 
 class AuthProvider extends ChangeNotifier {
   final _service = AuthService();
-
   bool isLoading = false;
-  String selectedLanguage = 'Telugu';
+  String selectedLanguage = 'English';
   String? phone;
   String? error;
-
-  // M1-01: Profile + Permissions - Ivi lekunda AC3, AC5 check cheyyalem
   ProfileModel? profile;
   int resendCooldown = 0;
+  Timer? _timer;
 
   bool get isLoggedIn => profile != null;
-  bool get isStaffApproved => profile?.isApproved ?? false;
 
-  // Locale mapping - F01 Language Screen kosam
+  // FIXED - Locale mapping + t() method - Ivi levu kabatte error vachindhi
   String get locale {
     switch (selectedLanguage) {
       case 'Telugu':
@@ -32,17 +32,57 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  // FIXED - Idi main fix - LoginScreen lo p.t() ani vadutunnam, idi lekapothe error
+  String t(String key) => AppStrings.get(locale, key);
+
   void setLanguage(String lang) {
     selectedLanguage = lang;
     notifyListeners();
   }
 
-  // AC1 + AC2: OTP Request - Throttle + Validation
+  Future<void> restoreSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedLang = prefs.getString('saved_language');
+    if (savedLang != null) selectedLanguage = savedLang;
+    final savedPhone = prefs.getString('saved_phone');
+    final savedUserId = prefs.getString('saved_user_id');
+    if (savedPhone != null && savedUserId != null) {
+      try {
+        profile = await _service.getProfileById(savedUserId);
+        phone = savedPhone;
+      } catch (_) {
+        profile = null;
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> restoreOtpState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final lastOtp = prefs.getInt('last_otp_time') ?? 0;
+    final diff = DateTime.now().millisecondsSinceEpoch - lastOtp;
+    if (diff < 30000) {
+      resendCooldown = ((30000 - diff) / 1000).ceil();
+      _startTimer();
+    }
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (resendCooldown <= 0) {
+        _timer?.cancel();
+      } else {
+        resendCooldown--;
+      }
+      notifyListeners();
+    });
+  }
+
   Future<bool> sendOtp(String phoneNumber) async {
     isLoading = true;
     error = null;
     notifyListeners();
-
     final err = await _service.requestOtp(phoneNumber);
     isLoading = false;
     if (err != null) {
@@ -51,12 +91,21 @@ class AuthProvider extends ChangeNotifier {
       return false;
     }
     phone = AuthService.normalizePhone(phoneNumber);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('last_otp_time', DateTime.now().millisecondsSinceEpoch);
+    await prefs.setString('pending_phone', phone!);
     resendCooldown = 30;
+    _startTimer();
     notifyListeners();
     return true;
   }
 
-  // FIXED: Mundhu bool matrame vachedhi, ippudu profile kuda save avthadhi
+  Future<bool> resendOtp() async {
+    if (resendCooldown > 0) return false;
+    if (phone == null) return false;
+    return sendOtp(phone!);
+  }
+
   Future<bool> verifyOtp(String phoneNumber, String otp) async {
     isLoading = true;
     error = null;
@@ -64,6 +113,10 @@ class AuthProvider extends ChangeNotifier {
     try {
       profile = await _service.verifyOtp(phoneNumber, otp);
       phone = phoneNumber;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('saved_phone', phone!);
+      await prefs.setString('saved_user_id', profile!.userId);
+      await prefs.setString('saved_language', selectedLanguage);
       isLoading = false;
       notifyListeners();
       return true;
@@ -75,7 +128,6 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // AC3: Role Request - effectiveRoles ni marcham, requested_role matrame
   Future<void> requestRole(String role) async {
     if (profile == null) return;
     await _service.updatePreferences(userId: profile!.userId, requestedRole: role);
@@ -84,24 +136,36 @@ class AuthProvider extends ChangeNotifier {
       phone: profile!.phone,
       locale: profile!.locale,
       requestedRole: role,
-      effectiveRoles: profile!.effectiveRoles, // Server approve chesaka matrame marthadhi
+      effectiveRoles: profile!.effectiveRoles,
       isApproved: false,
     );
     notifyListeners();
   }
 
-  // Locale save - PATCH /v1/me/preferences
   Future<void> saveLocale() async {
-    if (profile == null) return;
-    await _service.updatePreferences(userId: profile!.userId, locale: locale);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('saved_language', selectedLanguage);
+    if (profile != null) {
+      await _service.updatePreferences(userId: profile!.userId, locale: locale);
+    }
   }
 
-  // AC5: Sign out - Session revoke
   Future<void> signOut() async {
     await _service.signOut(profile?.userId);
+    final prefs = await SharedPreferences.getInstance();
+    final lang = prefs.getString('saved_language') ?? selectedLanguage;
+    await prefs.remove('saved_phone');
+    await prefs.remove('saved_user_id');
+    await prefs.setString('saved_language', lang);
     profile = null;
     phone = null;
     error = null;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 }

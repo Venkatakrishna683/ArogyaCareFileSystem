@@ -2,6 +2,8 @@ import 'package:go_router/go_router.dart';
 import '../features/auth/screens/language_screen.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/otp_screen.dart';
+// FIXED - 1. Import add chesanu - Idi lekunda RoleScreen kanipinchadu
+import '../features/auth/screens/role_screen.dart';
 import '../features/home/screens/home_screen.dart';
 import '../features/upload/screens/upload_screen.dart';
 import '../features/prescriptions/screens/prescription_list_screen.dart';
@@ -21,6 +23,8 @@ class AppRouter {
         final phone = s.extra as String? ?? '';
         return OtpScreen(phone: phone);
       }),
+      // FIXED - 2. Route add chesanu - Idi lekunda /role ki vellalem
+      GoRoute(path: '/role', builder: (c, s) => const RoleScreen()),
       GoRoute(path: '/home', builder: (c, s) => const HomeScreen()),
       GoRoute(path: '/upload', builder: (c, s) => const UploadScreen()),
       GoRoute(path: '/prescriptions', builder: (c, s) => const PrescriptionListScreen()),

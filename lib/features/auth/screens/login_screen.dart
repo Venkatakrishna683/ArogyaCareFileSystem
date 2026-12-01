@@ -27,16 +27,20 @@ class _LoginScreenState extends State<LoginScreen> {
     final p = context.watch<AuthProvider>();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Login')),
+      appBar: AppBar(title: Text(p.t('enter_mobile'))),
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Enter your mobile number', style: AppTextStyles.heading),
+            // FIXED - Hardcode English badulu p.t() vadali - Ikkade main fix
+            // Mundhu: Text('Enter your mobile number')
+            // Ippudu: Text(p.t('enter_mobile')) - Telugu select cheste Telugu lo vasthadhi
+            Text(p.t('enter_mobile'), style: AppTextStyles.heading),
             const SizedBox(height: 8),
-            const Text('enter your otp', style: AppTextStyles.small),
+            Text(p.t('otp_sent'), style: AppTextStyles.small),
             const SizedBox(height: 24),
+
             if (p.error != null)
               Container(
                 padding: const EdgeInsets.all(12),
@@ -49,16 +53,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     const Icon(Icons.warning, color: Colors.orange),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        p.error ?? 'Something went wrong',
-                        style: const TextStyle(color: Colors.red),
-                      ),
-                    ),
+                    Expanded(child: Text(p.error!, style: const TextStyle(color: Colors.red))),
                   ],
                 ),
               ),
             if (p.error != null) const SizedBox(height: 12),
+
             AppTextField(
               hint: '10-digit Mobile Number',
               controller: _phoneCtrl,
@@ -67,13 +67,15 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
             const SizedBox(height: 24),
             PrimaryButton(
-              text: 'Send OTP',
+              // FIXED - Send OTP kuda localized
+              text: p.t('send_otp'),
               isLoading: p.isLoading,
               onPressed: () async {
                 final raw = _phoneCtrl.text.trim();
                 if (!Validators.isValidPhone(raw)) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Valid 10-digit number ivvandi - 6-9 tho start avvali')),
+                    // FIXED - Error kuda localized
+                    SnackBar(content: Text(p.t('invalid_number'))),
                   );
                   return;
                 }
@@ -83,19 +85,19 @@ class _LoginScreenState extends State<LoginScreen> {
                 }
               },
             ),
-            // const SizedBox(height: 16),
-            // // FIXED - Ikkada string add chesanu
-            // const Center(
-            //   child: Text(
-            //     textAlign: TextAlign.center,
-            //     style: TextStyle(color: Colors.grey),
-            //   ),
-            // ),
+            const SizedBox(height: 16),
+            Center(
+              child: Text(
+                p.t('otp_sent'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.grey),
+              ),
+            ),
             const SizedBox(height: 12),
             if (p.resendCooldown > 0)
               Center(
                 child: Text(
-                  'Resend available in ${p.resendCooldown} seconds',
+                  '${p.t('wait')} ${p.resendCooldown} seconds',
                   style: const TextStyle(color: Colors.orange),
                 ),
               ),
