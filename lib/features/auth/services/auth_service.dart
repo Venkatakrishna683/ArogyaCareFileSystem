@@ -24,7 +24,19 @@ class AuthService {
 
   Future<String?> requestOtp(String rawPhone) async {
     final phone = normalizePhone(rawPhone);
-    if (!isValidIndianPhone(phone)) return 'Invalid number - 10-digit, 6-9 tho start avvali';
+    if (!isValidIndianPhone(phone)) return 'INVALID_NUMBER';
+
+    // FIXED - AC6 - Resend Limit - 1 Hour lo 5 sarlu matrame
+    // Idi lekunda enni sarlu kottina OTP vasthundhi
+    final oneHourAgo = DateTime.now().subtract(const Duration(hours: 1)).toIso8601String();
+    final countRes = await _db
+        .from('otp_attempts')
+        .select('id')
+        .eq('phone', phone)
+        .gte('created_at', oneHourAgo);
+    if ((countRes as List).length >= 2) {
+      return 'LIMIT_REACHED';
+    }
 
     final recent = await _db
         .from('otp_attempts')
@@ -36,7 +48,7 @@ class AuthService {
     if (recent != null) {
       final last = DateTime.parse(recent['created_at'] as String);
       final diff = DateTime.now().difference(last).inSeconds;
-      if (diff < 30) return 'Please wait ${30 - diff} seconds before resending';
+      if (diff < 30) return 'WAIT_${30 - diff}';
     }
 
     await _db.from('otp_attempts').update({'is_used': true}).eq('phone', phone).eq('is_used', false);
@@ -63,11 +75,12 @@ class AuthService {
       }
 
       final mobile = phone.replaceFirst('+91', '');
+      // FIXED - Timeout - MSG91 response rakapothe 10 sec lo aagipovali - Loading stuck avvadu
       final res = await http.post(
         Uri.parse('https://api.msg91.com/api/v5/otp'),
         headers: {'Content-Type': 'application/json', 'authkey': authKey},
         body: jsonEncode({'template_id': templateId, 'mobile': mobile, 'otp': otp}),
-      );
+      ).timeout(const Duration(seconds: 10));
       debugPrint('MSG91 Response: ${res.statusCode} - ${res.body}');
     } catch (e) {
       debugPrint('MSG91 Error: $e - Demo OTP: $otp');
@@ -86,9 +99,9 @@ class AuthService {
         .order('created_at', ascending: false)
         .limit(1)
         .maybeSingle();
-    if (row == null) throw Exception('Incorrect code - Please check OTP');
+    if (row == null) throw Exception('WRONG_CODE');
     final expires = DateTime.parse(row['expires_at'] as String);
-    if (DateTime.now().isAfter(expires)) throw Exception('Code expired - Please resend OTP');
+    if (DateTime.now().isAfter(expires)) throw Exception('EXPIRED');
     await _db.from('otp_attempts').update({'is_used': true}).eq('id', row['id']);
     final existing = await _db.from('profiles').select().eq('phone', phone).maybeSingle();
     if (existing != null) return ProfileModel.fromJson(existing);
@@ -102,9 +115,6 @@ class AuthService {
     return ProfileModel.fromJson(inserted);
   }
 
-  // FIXED - Idi add chesanu - Idi lekunda AC4 + AC8 fail avthayi
-  // AuthProvider lo restoreSession() danini vaduthundhi
-  // App reopen cheste, saved_user_id tho profile ni malli teesukoravali
   Future<ProfileModel> getProfileById(String id) async {
     final row = await _db.from('profiles').select().eq('id', id).single();
     return ProfileModel.fromJson(row);

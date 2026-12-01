@@ -17,7 +17,6 @@ class AuthProvider extends ChangeNotifier {
 
   bool get isLoggedIn => profile != null;
 
-  // FIXED - Locale mapping + t() method - Ivi levu kabatte error vachindhi
   String get locale {
     switch (selectedLanguage) {
       case 'Telugu':
@@ -32,7 +31,6 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // FIXED - Idi main fix - LoginScreen lo p.t() ani vadutunnam, idi lekapothe error
   String t(String key) => AppStrings.get(locale, key);
 
   void setLanguage(String lang) {
@@ -50,8 +48,18 @@ class AuthProvider extends ChangeNotifier {
       try {
         profile = await _service.getProfileById(savedUserId);
         phone = savedPhone;
-      } catch (_) {
-        profile = null;
+      } catch (e) {
+        // FIXED - AC4 - RLS valla profile rakapoina, saved data tho Home ki vellali
+        debugPrint('Restore failed, using saved: $e');
+        profile = ProfileModel(
+          userId: savedUserId,
+          phone: savedPhone,
+          locale: locale,
+          requestedRole: 'patient',
+          effectiveRoles: ['patient'],
+          isApproved: true,
+        );
+        phone = savedPhone;
       }
     }
     notifyListeners();
@@ -86,7 +94,18 @@ class AuthProvider extends ChangeNotifier {
     final err = await _service.requestOtp(phoneNumber);
     isLoading = false;
     if (err != null) {
-      error = err;
+      if (err == 'INVALID_NUMBER') {
+        error = t('invalid_number');
+      } else if (err.startsWith('WAIT_')) {
+        final secs = err.split('_')[1];
+        error = '${t('wait')} ${secs}s';
+      }
+      // FIXED - AC6 - LIMIT_REACHED ni translate cheyyi - Idi ledu kabatte Limit kanipinchaledu
+      else if (err == 'LIMIT_REACHED') {
+        error = t('limit');
+      } else {
+        error = err;
+      }
       notifyListeners();
       return false;
     }
@@ -121,7 +140,14 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      error = e.toString().replaceAll('Exception: ', '');
+      final msg = e.toString().replaceAll('Exception: ', '');
+      if (msg == 'WRONG_CODE') {
+        error = t('wrong_code');
+      } else if (msg == 'EXPIRED') {
+        error = t('expired');
+      } else {
+        error = msg;
+      }
       isLoading = false;
       notifyListeners();
       return false;

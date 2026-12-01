@@ -10,7 +10,7 @@ class AppStrings {
       'send_otp': 'Send OTP',
       'enter_otp': 'Enter OTP',
       'verify': 'Verify & Login',
-      'invalid_number': 'Valid 10-digit number ivvandi - 6-9 tho start avvali',
+      'invalid_number': 'Enter a valid 10-digit number starting with 6-9',
       'wrong_code': 'Incorrect code - Please check OTP',
       'expired': 'Code expired - Please resend OTP',
       'wait': 'Please wait',
@@ -27,6 +27,10 @@ class AppStrings {
       'upload': 'Upload Prescription',
       'my_prescriptions': 'My Prescriptions',
       'find_medicine': 'Find Medicine',
+      'reminders': 'My Medicines / Reminders',
+      'family': 'Family Vault',
+      // FIXED - AC6 - limit key add chesanu - Idi ledu kabatte Limit message raaledu
+      'limit': 'Resend limit reached - Please try after 1 hour',
       'coming_soon': 'Coming soon - This module is not available yet',
     },
     'te': {
@@ -56,6 +60,9 @@ class AppStrings {
       'upload': 'Prescription Upload Cheyyi',
       'my_prescriptions': 'Naa Prescriptions',
       'find_medicine': 'Medicine Vethuku',
+      'reminders': 'Naa Medicines / Reminders',
+      'family': 'Family Vault',
+      'limit': 'Limit ayyindhi - 1 ganta tarvatha malli try cheyyandi',
       'coming_soon': 'Thvaralo vasthundi - Ee module inka ledu',
     },
     'hi': {
@@ -85,6 +92,9 @@ class AppStrings {
       'upload': 'Prescription Upload Karein',
       'my_prescriptions': 'Meri Prescriptions',
       'find_medicine': 'Dawai Dhoondhein',
+      'reminders': 'Meri Dawai / Reminders',
+      'family': 'Family Vault',
+      'limit': 'Limit khatam ho gaya - 1 ghante baad dobara koshish karein',
       'coming_soon': 'Jald aa raha hai - Ye module abhi nahi hai',
     },
     'kn': {
@@ -114,6 +124,9 @@ class AppStrings {
       'upload': 'Prescription Upload Maadi',
       'my_prescriptions': 'Nanna Prescriptions',
       'find_medicine': 'Medicine Hudukui',
+      'reminders': 'Nanna Medicines / Reminders',
+      'family': 'Family Vault',
+      'limit': 'Limit mugidide - 1 gante nantara malli prayatnisisi',
       'coming_soon': 'Shighra baruthade - Ee module inna illa',
     },
   };

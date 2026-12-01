@@ -10,12 +10,10 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // FIXED - Idi add chesanu - Idi lekunda Home ki language theliyadu
     final p = context.watch<AuthProvider>();
 
     return Scaffold(
       appBar: AppBar(
-        // FIXED - Hardcoded 'ArogyaFile' ni p.t('home') chesanu
         title: Text(p.t('home')),
         backgroundColor: const Color(0xFF0E9A8B),
         foregroundColor: Colors.white,
@@ -74,7 +72,6 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            // FIXED - Anni titles ni p.t() chesanu - Ikkade main bug undhi
             HomeCard(
               title: p.t('upload'),
               subtitle: p.t('upload'),
@@ -96,16 +93,18 @@ class HomeScreen extends StatelessWidget {
               color: AppColors.green,
               onTap: () => context.push('/find-pharmacy'),
             ),
+            // FIXED - Ikkada main bug - Mundu my_prescriptions undhi
             HomeCard(
-              title: p.t('my_prescriptions'),
-              subtitle: p.t('my_prescriptions'),
+              title: p.t('reminders'),
+              subtitle: p.t('reminders'),
               icon: Icons.alarm,
               color: AppColors.orange,
               onTap: () => context.push('/reminders'),
             ),
+            // FIXED - Ikkada kuda my_prescriptions undhi
             HomeCard(
-              title: p.t('my_prescriptions'),
-              subtitle: p.t('my_prescriptions'),
+              title: p.t('family'),
+              subtitle: p.t('family'),
               icon: Icons.family_restroom,
               color: Colors.purple,
               onTap: () => context.push('/family'),
