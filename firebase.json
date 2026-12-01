@@ -1,39 +1,19 @@
 {
-  "flutter": {
-    "platforms": {
-      "android": {
-        "default": {
-          "projectId": "arogyacare-9b447",
-          "appId": "1:703237948577:android:8cc93190076f8d98b75ce0",
-          "fileOutput": "android/app/google-services.json"
-        }
-      },
-      "dart": {
-        "lib/firebase_options.dart": {
-          "projectId": "arogyacare-9b447",
-          "configurations": {
-            "android": "1:703237948577:android:8cc93190076f8d98b75ce0",
-            "ios": "1:703237948577:ios:c6428cb61c6f5d3eb75ce0",
-            "macos": "1:703237948577:ios:c6428cb61c6f5d3eb75ce0",
-            "web": "1:703237948577:web:31f26ab93eda367ab75ce0",
-            "windows": "1:703237948577:web:cd4a331afcc50ad9b75ce0"
-          }
-        }
-      }
-    }
-  },
   "functions": [
     {
       "source": "functions",
       "codebase": "default",
-      "disallowLegacyRuntimeConfig": true,
-      "ignore": [
-        "node_modules",
-        ".git",
-        "firebase-debug.log",
-        "firebase-debug.*.log",
-        "*.local"
-      ]
+      "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run build"]
     }
-  ]
+  ],
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "emulators": {
+    "auth": { "port": 9099 },
+    "functions": { "port": 5001 },
+    "firestore": { "port": 8080 },
+    "ui": { "enabled": true, "port": 4000 },
+    "singleProjectMode": true
+  }
 }
