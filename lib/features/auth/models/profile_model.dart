@@ -1,0 +1,42 @@
+class ProfileModel {
+  final String userId;
+  final String phone;
+  final String locale; // en, te, hi, kn
+  final String requestedRole; // patient, doctor, pharmacy, hospital_admin, family_member
+  final List<String> effectiveRoles; // server nunchi vachevi matrame
+  final bool isApproved;
+  final bool sessionRevoked;
+
+  ProfileModel({
+    required this.userId,
+    required this.phone,
+    this.locale = 'en',
+    this.requestedRole = 'patient',
+    this.effectiveRoles = const ['patient'],
+    this.isApproved = true,
+    this.sessionRevoked = false,
+  });
+
+  factory ProfileModel.fromJson(Map<String, dynamic> json) {
+    return ProfileModel(
+      userId: json['id']?.toString() ?? json['user_id']?.toString() ?? '',
+      phone: json['phone']?.toString() ?? '',
+      locale: json['locale'] ?? 'en',
+      requestedRole: json['requested_role'] ?? 'patient',
+      effectiveRoles: List<String>.from(json['effective_roles'] ?? ['patient']),
+      isApproved: json['is_approved'] ?? true,
+      sessionRevoked: json['session_revoked_at'] != null,
+    );
+  }
+
+  // AC3: Privileged access check - Client side kadhu, server grant batti
+  bool get canAccessPharmacy => effectiveRoles.contains('pharmacy') && isApproved;
+  bool get canAccessDoctor => effectiveRoles.contains('doctor') && isApproved;
+  bool get canAccessHospitalAdmin => effectiveRoles.contains('hospital_admin') && isApproved;
+
+  Map<String, dynamic> toJson() => {
+        'phone': phone,
+        'locale': locale,
+        'requested_role': requestedRole,
+      };
+}
