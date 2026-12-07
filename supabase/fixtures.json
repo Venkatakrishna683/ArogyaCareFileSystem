@@ -1,0 +1,7 @@
+{
+  "success_patient": { "userId": "338ca253-df0d-48cc-b427-fd3b91177543", "locale": "Telugu", "requestedRole": "Patient", "effectiveRoles": ["Patient"], "approved": true },
+  "success_doctor_denied": { "locale": "Kannada", "requestedRole": "Doctor", "effectiveRoles": ["Patient"], "approved": false },
+  "failure_invalid_otp": { "error": "INVALID_OTP", "message": "OTP 6 digits undali - No session" },
+  "failure_already_used": { "error": "OTP_ALREADY_USED", "message": "AC6 - OTP already consumed" },
+  "failure_unauthorized": { "error": "Unauthorized - No token" }
+}
