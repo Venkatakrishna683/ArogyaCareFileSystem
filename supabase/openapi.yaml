@@ -1,0 +1,30 @@
+openapi: 3.0.0
+info:
+  title: ArogyaCareFileSystem - M1-01 Supabase Backend
+  version: 1.0.0
+paths:
+  /functions/v1/verifyOtp:
+    post:
+      summary: AC1 AC2 AC4 AC6 - Verify OTP
+      requestBody:
+        content:
+          application/json:
+            example: { phone: "9876543210", otp: "123456" }
+      responses:
+        '200': { description: Demo success }
+        '400': { description: INVALID_OTP or OTP_ALREADY_USED }
+  /functions/v1/getMe:
+    get:
+      summary: AC1 AC5 AC7 - Get Profile
+      responses:
+        '200': { description: userId, locale, requestedRole, effectiveRoles }
+        '401': { description: Unauthorized }
+  /functions/v1/updatePreferences:
+    post:
+      summary: AC3 - Update locale and role
+      requestBody:
+        content:
+          application/json:
+            example: { locale: "Kannada", requestedRole: "Doctor" }
+      responses:
+        '200': { description: Kannada, Doctor, effective Patient, approved false }
