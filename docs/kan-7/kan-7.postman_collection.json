@@ -1,0 +1,1019 @@
+{
+  "info": {
+    "name": "KAN-7 V3 Prescription API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run individual requests in the documented order with confirmed synthetic accounts. Attach local binary fixtures to upload requests."
+  },
+  "item": [
+    {
+      "name": "1. Sign in",
+      "item": [
+        {
+          "name": "Sign in owner",
+          "request": {
+            "method": "POST",
+            "url": "https://amnjhasquvkascwdjkqf.supabase.co/auth/v1/token?grant_type=password",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  pm.environment.unset('owner_token');",
+                  "  const email = pm.environment.get('owner_email');",
+                  "  const password = await pm.vault.get('kan7-owner-password');",
+                  "  if (!email || !password) throw new Error('Missing synthetic credentials');",
+                  "  pm.request.body.update(JSON.stringify({ email, password }));",
+                  "} catch {",
+                  "  pm.execution.skipRequest();",
+                  "  throw new Error('Set the synthetic email and allow access to the local Postman Vault secret');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "const session = pm.response.json();",
+                  "pm.test('Authenticated synthetic user', () => { pm.expect(session.user.role).to.eql('authenticated'); pm.expect(session.user.is_anonymous).not.to.eql(true); pm.expect(session.access_token).to.be.a('string').and.not.empty; });",
+                  "if (!session.access_token || session.user.role !== 'authenticated' || session.user.is_anonymous) throw new Error('Expected an authenticated Supabase user');",
+                  "pm.environment.set('owner_token',session.access_token);",
+                  "pm.environment.set('patient_id',session.user.id);",
+                  "pm.environment.set('create_key',pm.variables.replaceIn('{{$guid}}'));",
+                  "pm.environment.set('confirm_key',pm.variables.replaceIn('{{$guid}}'));",
+                  "pm.environment.unset('prescription_id');",
+                  "pm.environment.unset('draft_id');",
+                  "pm.environment.unset('draft_version');",
+                  "pm.environment.unset('image_bucket');",
+                  "pm.environment.unset('image_path');",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign in other",
+          "request": {
+            "method": "POST",
+            "url": "https://amnjhasquvkascwdjkqf.supabase.co/auth/v1/token?grant_type=password",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  pm.environment.unset('other_token');",
+                  "  const email = pm.environment.get('other_email');",
+                  "  const password = await pm.vault.get('kan7-other-password');",
+                  "  if (!email || !password) throw new Error('Missing synthetic credentials');",
+                  "  pm.request.body.update(JSON.stringify({ email, password }));",
+                  "} catch {",
+                  "  pm.execution.skipRequest();",
+                  "  throw new Error('Set the synthetic email and allow access to the local Postman Vault secret');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "const session = pm.response.json();",
+                  "pm.test('Authenticated synthetic user', () => { pm.expect(session.user.role).to.eql('authenticated'); pm.expect(session.user.is_anonymous).not.to.eql(true); pm.expect(session.access_token).to.be.a('string').and.not.empty; });",
+                  "if (!session.access_token || session.user.role !== 'authenticated' || session.user.is_anonymous) throw new Error('Expected an authenticated Supabase user');",
+                  "if (session.user.id === pm.environment.get('patient_id')) throw new Error('Use a distinct second synthetic account');",
+                  "pm.environment.set('other_token',session.access_token);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Lifecycle",
+      "item": [
+        {
+          "name": "Create draft",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/functions/v1/v1/patients/{{patient_id}}/drafts",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{create_key}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "if (pm.response.code === 201 && pm.environment.get('draft_id')) pm.test('Replay returns the same draft ID', () => pm.expect(pm.response.json().id).to.eql(pm.environment.get('draft_id')));",
+                  "if ([201].includes(pm.response.code)) {",
+                  "const row=pm.response.json();",
+                  "pm.environment.set('draft_id',row.id);",
+                  "pm.environment.set('draft_version',row.version);",
+                  "pm.environment.set('image_bucket',row.image_bucket);",
+                  "pm.environment.set('image_path',row.image_path);",
+                  "}",
+                  "pm.environment.unset('prescription_id');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stage raw image",
+          "request": {
+            "method": "PUT",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": null
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([201,200]));",
+                  "if ([201,200].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read draft",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Edit draft",
+          "request": {
+            "method": "PATCH",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{draft_version}},\n  \"doctor_name\": \"Synthetic Doctor\",\n  \"hospital_name\": \"Demo Clinic\",\n  \"issue_date\": \"2026-01-15\",\n  \"medicines\": [\n    {\n      \"name\": \"Synthetic Medicine A\",\n      \"morning\": false\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "pm.environment.set('draft_version',pm.response.json().version);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/review",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"version\":{{draft_version}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Confirm or replay",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/confirm",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{confirm_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"version\":{{draft_version}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "const saved=pm.response.json();",
+                  "const previous=pm.environment.get('prescription_id');",
+                  "if (previous) pm.test('Stable prescription ID',()=>pm.expect(saved.id).to.eql(previous));",
+                  "pm.environment.set('prescription_id',saved.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read private image as owner",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/storage/v1/object/authenticated/{{image_bucket}}/{{image_path}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read one saved prescription",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rest/v1/prescriptions?draft_id=eq.{{draft_id}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Exactly one saved prescription', () => { const rows = pm.response.json(); pm.expect(rows).to.have.lengthOf(1); pm.expect(rows[0].id).to.eql(pm.environment.get('prescription_id')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read ordered medicine rows",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rest/v1/prescription_medicines?prescription_id=eq.{{prescription_id}}&order=position.asc",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Ordered medicine rows', () => pm.expect(pm.response.json().map(row => row.position)).to.eql([1, 2]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Negative cases",
+      "item": [
+        {
+          "name": "Reject truncated PNG",
+          "request": {
+            "method": "PUT",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": null
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "if ([422].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject PNG declared as JPEG",
+          "request": {
+            "method": "PUT",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "image/jpeg"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": null
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "if ([422].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject oversized upload",
+          "request": {
+            "method": "PUT",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": null
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([413]));",
+                  "if ([413].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject unreviewed confirmation",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/confirm",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{owner_token}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{confirm_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"version\":{{draft_version}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "if ([409].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other patient cannot stage",
+          "request": {
+            "method": "PUT",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{other_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": null
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "if ([404].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other patient cannot read draft",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{other_token}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "if ([404].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other patient cannot read image",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/storage/v1/object/authenticated/{{image_bucket}}/{{image_path}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{other_token}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([400,401,403,404]));",
+                  "if ([400,401,403,404].includes(pm.response.code)) {",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other patient cannot read prescription",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rest/v1/prescriptions?id=eq.{{prescription_id}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{other_token}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "pm.test('RLS filters the row',()=>pm.expect(pm.response.json()).to.eql([]));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other patient cannot read medicines",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rest/v1/prescription_medicines?prescription_id=eq.{{prescription_id}}&order=position.asc",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{other_token}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('No visible rows', () => pm.expect(pm.response.json()).to.eql([]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject missing bearer",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject invalid bearer",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer invalid-synthetic-token"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other patient cannot create owner draft",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/functions/v1/v1/patients/{{patient_id}}/drafts",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{public_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{other_token}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. CORS (configured deployment)",
+      "item": [
+        {
+          "name": "Allow approved browser origin",
+          "request": {
+            "method": "OPTIONS",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{browser_origin}}"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "PUT"
+              },
+              {
+                "key": "Access-Control-Request-Headers",
+                "value": "authorization, apikey, content-type"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([204]));",
+                  "pm.test('Exact approved origin', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.variables.get('browser_origin')));",
+                  "pm.test('Approved upload method and headers', () => { pm.expect(pm.response.headers.get('Access-Control-Allow-Methods')).to.include('PUT'); const allowed = pm.response.headers.get('Access-Control-Allow-Headers').toLowerCase().split(/,\\s*/); pm.expect(allowed).to.include.members(['authorization', 'apikey', 'content-type']); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deny unapproved browser origin",
+          "request": {
+            "method": "OPTIONS",
+            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "https://kan7-denied.invalid"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "PUT"
+              },
+              {
+                "key": "Access-Control-Request-Headers",
+                "value": "authorization, apikey, content-type"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                  "pm.test('No allow-origin header', () => pm.expect(pm.response.headers.has('Access-Control-Allow-Origin')).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.variables.get('base_url') !== 'https://amnjhasquvkascwdjkqf.supabase.co') {",
+          "  pm.execution.skipRequest();",
+          "  throw new Error('Select the isolated KAN-7 environment');",
+          "}",
+          "if (pm.request.method !== \"OPTIONS\" && !/^sb_publishable_[A-Za-z0-9_-]+$/.test(pm.variables.get('public_key') || '')) {",
+          "  pm.execution.skipRequest();",
+          "  throw new Error('Set the isolated publishable API key locally');",
+          "}"
+        ]
+      }
+    }
+  ]
+}

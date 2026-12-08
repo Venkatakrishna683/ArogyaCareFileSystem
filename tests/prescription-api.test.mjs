@@ -1,0 +1,346 @@
+// Local synthetic HTTP fixtures. Run with Node 24 or later:
+// node --test tests/prescription-api.test.mjs
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createHandler } from "../supabase/functions/v1/handler.ts";
+import { maxImageBytes, validateImage } from "../supabase/functions/v1/image-validation.ts";
+
+const userId = "cc000000-0000-4000-8000-000000000001";
+const otherUserId = "cc000000-0000-4000-8000-000000000002";
+const draftId = "dd000000-0000-4000-8000-000000000001";
+const token = "synthetic-user-token";
+const draft = {
+  id: draftId,
+  patient_id: userId,
+  uploader_id: userId,
+  image_path: userId + "/" + draftId,
+  status: "draft",
+};
+
+function fakeService(replies = [], decode, allowedOrigins) {
+  const calls = [];
+  const handler = createHandler({
+    url: "https://fixture.invalid",
+    anonKey: "synthetic-public-key",
+    serviceKey: "synthetic-server-key",
+    allowedOrigins,
+  }, async (url, options) => {
+    calls.push({ path: new URL(url).pathname, url, ...options });
+    assert.ok(replies.length, "Unexpected upstream call");
+    const [data, status] = replies.shift();
+    return Response.json(data, { status });
+  }, decode);
+  return { handler, calls };
+}
+
+function request(path, method, { body, auth = token, key } = {}) {
+  return new Request("https://fixture.invalid" + path, {
+    method,
+    headers: { ...(auth ? { Authorization: "Bearer " + auth } : {}),
+      ...(key ? { "Idempotency-Key": key } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+const user = { id: userId, role: "authenticated", is_anonymous: false };
+const createPath = "/v1/patients/" + userId + "/drafts";
+
+test("allows configured browser preflight without relaxing authorization", async () => {
+  const origin = "https://kan7.example.test";
+  const { handler, calls } = fakeService([], undefined, origin);
+  const url = "https://fixture.invalid" + createPath;
+  const preflight = (site, headers = "authorization, apikey, idempotency-key") =>
+    handler(new Request(url, { method: "OPTIONS", headers: {
+      Origin: site, "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": headers,
+    } }));
+  const allowed = await preflight(origin);
+  assert.equal(allowed.status, 204);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Credentials"), null);
+  assert.match(allowed.headers.get("Vary"), /Access-Control-Request-Headers/i);
+  for (const response of [await preflight("https://other.example.test"), await preflight(origin, "x-admin")]) {
+    assert.equal(response.status, 403);
+  }
+  const unauthorized = await handler(new Request(url, { method: "POST", headers: { Origin: origin } }));
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(calls.length, 0);
+});
+const readPath = "/v1/drafts/" + draftId;
+const confirmPath = readPath + "/confirm";
+
+test("requires a bearer token before calling Supabase", async () => {
+  const { handler, calls } = fakeService();
+  assert.equal((await handler(request(createPath, "POST", { auth: null }))).status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test("rejects invalid tokens and anonymous sign-ins", async () => {
+  for (const reply of [[{}, 401], [{ ...user, is_anonymous: true }, 200]]) {
+    const { handler, calls } = fakeService([reply]);
+    assert.equal((await handler(request(readPath, "GET"))).status, 401);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("rejects draft creation for another patient before writing", async () => {
+  const { handler, calls } = fakeService([[user, 200]]);
+  const result = await handler(request("/v1/patients/" + otherUserId + "/drafts", "POST"));
+  assert.equal(result.status, 403);
+  assert.equal(calls.length, 1);
+});
+
+test("creates a draft and returns the private bucket and reserved object path", async () => {
+  const { handler, calls } = fakeService([[user, 200], [[draft], 201]]);
+  const result = await handler(request("/functions/v1" + createPath, "POST", {
+    body: { uploader_id: otherUserId },
+  }));
+  assert.equal(result.status, 201);
+  assert.deepEqual(await result.json(), { ...draft, image_bucket: "prescription-images-v1" });
+  assert.equal(calls[0].path, "/auth/v1/user");
+  assert.equal(calls[0].headers.Authorization, "Bearer " + token);
+  assert.equal(calls[1].path, "/rest/v1/prescription_drafts");
+  assert.deepEqual(JSON.parse(calls[1].body), { patient_id: userId, uploader_id: userId });
+});
+
+test("reads with the caller's token and maps an invisible draft to 404", async () => {
+  for (const [rows, status] of [[[draft], 200], [[], 404]]) {
+    const { handler, calls } = fakeService([[user, 200], [rows, 200]]);
+    const result = await handler(request(readPath, "GET"));
+    assert.equal(result.status, status);
+    assert.equal(calls[1].headers.Authorization, "Bearer " + token);
+    assert.equal(new URL(calls[1].url).searchParams.get("id"), "eq." + draftId);
+  }
+});
+
+test("passes validated draft edits to one RPC and preserves null and false", async () => {
+  const { handler, calls } = fakeService([[user, 200], [{ status: "active" }, 200]]);
+  const result = await handler(request(readPath, "PATCH", {
+    body: {
+      version: 1,
+      doctor_name: " Synthetic Doctor ",
+      issue_date: "2024-02-29",
+      medicines: [{ name: "Synthetic Medicine", morning: false }],
+      uploader_id: otherUserId,
+    },
+  }));
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).status, "active");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].path, "/rest/v1/rpc/change_prescription_draft_v3");
+  assert.deepEqual(JSON.parse(calls[1].body), {
+    p_draft_id: draftId,
+    p_actor_id: userId,
+    p_version: 1,
+    p_review: false,
+    p_details: { doctor_name: "Synthetic Doctor", hospital_name: null, issue_date: "2024-02-29" },
+    p_medicines: [{
+      name: "Synthetic Medicine", dose: null, duration_days: null,
+      frequency: null, morning: false, afternoon: null, night: null,
+    }],
+  });
+});
+
+test("rejects invalid dates and medicine values before writing", async () => {
+  const invalidBodies = [
+    { issue_date: "2023-02-29" },
+    { medicines: [{ duration_days: 0 }] },
+    { medicines: [{ morning: "false" }] },
+  ];
+  for (const body of invalidBodies) {
+    const { handler, calls } = fakeService([[user, 200]]);
+    assert.equal((await handler(request(readPath, "PATCH", { body: { version: 1, ...body } }))).status, 400);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("maps rejected confirmations without returning internal database messages", async () => {
+  for (const [code, status] of [["PT404", 404], ["PT409", 409], ["PGRST202", 404]]) {
+    const { handler } = fakeService([[user, 200], [[{ ...draft, status: "confirmed" }], 200],
+      [{ code, message: "synthetic internal detail" }, status]], () => ({ width: 1, height: 1 }));
+    const result = await handler(request(confirmPath, "POST", { body: { version: 1 }, key: "test" }));
+    assert.equal(result.status, code === "PGRST202" ? 502 : status);
+    assert.doesNotMatch(await result.text(), /internal detail/);
+  }
+});
+
+test("rejects unknown routes, wrong methods, and malformed IDs", async () => {
+  const { handler, calls } = fakeService([[user, 200]]);
+  assert.equal((await handler(request("/v1/missing", "GET"))).status, 404);
+  const wrongMethod = await handler(request(readPath, "POST"));
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get("Allow"), "GET, PATCH");
+  assert.equal((await handler(request("/v1/drafts/not-a-uuid", "GET"))).status, 400);
+  assert.equal(calls.length, 1);
+});
+
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAB/fwGBAP/h+Gp/AAAAAElFTkSuQmCC",
+  "base64",
+);
+const imageResponse = (data, mime = "image/png") =>
+  new Response(data, { headers: { "Content-Type": mime } });
+
+test("validates image structure and invokes the decoder for intact media", async () => {
+  let decoded = false;
+  await validateImage(imageResponse(png), (bytes) => {
+    assert.deepEqual(Buffer.from(bytes), png);
+    decoded = true;
+    return { width: 1, height: 1 };
+  });
+  assert.ok(decoded);
+});
+
+test("rejects unsupported, mismatched, truncated and streaming-oversized images", async () => {
+  const cases = [
+    imageResponse(png, "image/gif"),
+    imageResponse(png, "image/jpeg"),
+    imageResponse(png.subarray(0, -1)),
+    imageResponse(new Uint8Array(maxImageBytes + 1)),
+  ];
+  for (const image of cases) {
+    let decoded = false;
+    await assert.rejects(validateImage(image, () => { decoded = true; }), /image/i);
+    assert.equal(decoded, false);
+  }
+});
+
+test("corrupted image cannot reach the confirmation RPC", async () => {
+  const calls = [];
+  const handler = createHandler({
+    url: "https://fixture.invalid", anonKey: "synthetic", serviceKey: "synthetic",
+  }, async (url) => {
+    const path = new URL(url).pathname;
+    calls.push(path);
+    if (path === "/auth/v1/user") return Response.json(user);
+    if (path === "/rest/v1/prescription_drafts") {
+      return Response.json([{ ...draft, version: 1, reviewed_version: 1 }]);
+    }
+    if (path.startsWith("/storage/v1/object/authenticated/")) return imageResponse(png);
+    throw new Error("Unexpected upstream call");
+  }, () => { throw new Error("Synthetic decoder rejection"); });
+  const result = await handler(request(confirmPath, "POST", { body: { version: 1 }, key: "test" }));
+  assert.equal(result.status, 422);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[2].endsWith(draft.image_path));
+});
+
+test("keyed draft creation scopes an idempotency key to the authenticated actor", async () => {
+  const { handler, calls } = fakeService([[user, 200], [draft, 200]]);
+  const incoming = request(createPath, "POST");
+  incoming.headers.set("Idempotency-Key", "synthetic-create");
+  assert.equal((await handler(incoming)).status, 201);
+  assert.equal(calls[1].path, "/rest/v1/rpc/prescription_write_v3");
+  assert.deepEqual(JSON.parse(calls[1].body), {
+    p_actor_id: userId,
+    p_operation: "create",
+    p_request_key: "synthetic-create",
+    p_payload: { patient_id: userId },
+  });
+});
+
+test("keyed confirmation reports a payload conflict", async () => {
+  const { handler, calls } = fakeService([[user, 200], [[{ ...draft, status: "confirmed" }], 200], [{
+    code: "PT409", message: "Idempotency key already used for a different request",
+  }, 409]], () => ({ width: 1, height: 1 }));
+  const incoming = request(confirmPath, "POST", { body: { version: 2 }, key: "synthetic-confirm" });
+  const result = await handler(incoming);
+  assert.equal(result.status, 409);
+  assert.equal((await result.json()).error, "Idempotency key conflict");
+  assert.equal(calls[2].path, "/rest/v1/rpc/prescription_write_v3");
+});
+
+test("a discarded confirmation response can be replayed with the identical write key", async () => {
+  const confirmed = { id: draftId, draft_id: draftId, status: "active" };
+  const replies = [[user, 200], [[{ ...draft, status: "confirmed" }], 200], [confirmed, 200]];
+  const { handler, calls } = fakeService([...replies, ...replies], () => ({ width: 1, height: 1 }));
+  const send = () => handler(request(confirmPath, "POST", {
+    body: { version: 2 }, key: "synthetic-lost-response",
+  }));
+  const lost = await send();
+  assert.equal(lost.status, 200);
+  await lost.body.cancel();
+  const replay = await send();
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).id, confirmed.id);
+  assert.equal(calls[2].body, calls[5].body);
+});
+
+test("rejects unreviewed or stale versions before downloading an image", async () => {
+  for (const reviewedVersion of [null, 1]) {
+    const { handler, calls } = fakeService([[user, 200], [[{
+      ...draft, version: 2, reviewed_version: reviewedVersion,
+    }], 200]], () => ({ width: 1, height: 1 }));
+    const response = await handler(request(confirmPath, "POST", {
+      body: { version: 1 }, key: "test",
+    }));
+    assert.equal(response.status, 409);
+    assert.equal(calls.length, 2);
+  }
+});
+
+test("drains a near-limit oversized upload before returning 413 without decoding or storing it", async () => {
+  let sent = 0;
+  let ended = false;
+  const length = maxImageBytes + 1;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (sent === length) {
+        ended = true;
+        controller.close();
+        return;
+      }
+      const size = Math.min(length - sent, 64 * 1024);
+      sent += size;
+      controller.enqueue(new Uint8Array(size));
+    },
+    cancel() { return new Promise(() => {}); },
+  });
+  const { handler, calls } = fakeService([[user, 200], [[draft], 200]], () => {
+    assert.fail("Oversized bytes must not be decoded");
+  });
+  const response = await handler(new Request("https://fixture.invalid" + readPath + "/image", {
+    method: "PUT",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "image/png", "Content-Length": String(length) },
+    body, duplex: "half",
+  }));
+  assert.equal(response.status, 413);
+  assert.equal(ended, true);
+  assert.equal(sent, length);
+  assert.equal(calls.length, 2);
+});
+
+test("enforces the streamed byte limit without a declared length", async () => {
+  const { handler, calls } = fakeService([[user, 200], [[draft], 200]], () => {
+    assert.fail("Oversized bytes must not be decoded");
+  });
+  const request = new Request("https://fixture.invalid" + readPath + "/image", {
+    method: "PUT",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "image/png" },
+    body: new Uint8Array(maxImageBytes + 1),
+  });
+  assert.equal((await handler(request)).status, 413);
+  assert.equal(calls.length, 2);
+});
+
+test("rejects far-oversized input without waiting on stream cancellation", { timeout: 1000 }, async () => {
+  const body = new ReadableStream({ cancel() { return new Promise(() => {}); } });
+  const input = new Request("https://fixture.invalid", {
+    method: "PUT", body, duplex: "half",
+    headers: { "Content-Length": String(maxImageBytes * 2) },
+  });
+  await assert.rejects(validateImage(input, () => assert.fail("Decoded oversized input")), /exceeds 5 MiB/i);
+});
+
+test("rejects invalid media at staging before attempting a Storage write", async () => {
+  const { handler, calls } = fakeService([[user, 200], [[draft], 200]],
+    () => ({ width: 1, height: 1 }));
+  const response = await handler(new Request("https://fixture.invalid" + readPath + "/image", {
+    method: "PUT",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "image/jpeg" },
+    body: png,
+  }));
+  assert.equal(response.status, 422);
+  assert.deepEqual(calls.map((call) => call.path), ["/auth/v1/user", "/rest/v1/prescription_drafts"]);
+});

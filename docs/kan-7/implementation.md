@@ -1,0 +1,65 @@
+# KAN-7 V3 implementation and verification
+
+## Scope and integration contract
+
+KAN-7 runs on Supabase Auth, an Edge Function and PostgreSQL with a private Storage bucket. The deployed Edge Function slug is `v1`. Clients use `/functions/v1/v1/...`, a public project API key and an authenticated Supabase access token. The verified isolated deployment uses two preconfirmed synthetic users and password sign-in. The access token yields the canonical `auth.users.id` UUID. The current API supports self-uploads only, with separate patient and uploader columns that both reference Auth. No application profile, role selected in the UI, or caller-supplied identity can grant access.
+
+The feature branch includes recovered official main `91043af9c1266ce4f828730218cd0b42b0628841`, whose tree matches the pre-incident baseline. M1-01's `getMe` and `updatePreferences` validate the token over Auth and use a `public.users` profile keyed by the Auth ID as text. KAN-7 uses the underlying Auth UUID and has no FK to that profile table. The profile DDL and KAN-7 migrations name distinct tables. This is a source-level compatibility check, not a replay of the merged migration chain. The isolated project does not have the M1-01 profile/OTP tables installed.
+
+Merged Flutter auth still uses its previous MSG91 and profiles flow. The merged demo OTP endpoint does not establish a Supabase Auth session and depends on demo OTP storage absent from the merged migration. The checked-in M1-01 profile migration grants anon and authenticated CRUD and does not enable RLS in that migration. Treat role/approval values as untrusted until their owner publishes server-controlled grants with RLS, a session-producing OTP flow, and revocation semantics. KAN-7 does not consume those fields. The Flutter profile session_revoked_at update is separate from Supabase Auth session revocation. No merged patient-grant schema connects that update to prescription confirmation or Storage reads. KAN-5 remains the integration dependency for real OTP and session issuance.
+
+## Data and security
+
+- `auth.users` owns stable UUID identities. `prescription_drafts` holds the requested patient, uploader, draft version, reviewed version, clinical details and ordered medicine inputs. The reserved immutable object path derives from uploader and draft UUIDs.
+- `prescriptions.draft_id` is unique. `prescription_medicines.prescription_id` references the confirmed record, with cascading deletion and unique position per prescription. Unknown clinical values are explicit nulls. Confirmation locks the draft and commits record and medicine rows together.
+- `prescription_request_results` keys successful responses by actor, operation and idempotency key. A repeated logical request returns its saved outcome. A key reused with a different payload is rejected. The table and write RPCs are service-only.
+- The private `prescription-images-v1` bucket uses scoped owner Storage RLS. Supabase documents hosted AES-256 encryption at rest and TLS in transit. No public URLs are returned. Downloads use the authenticated object endpoint and a patient JWT.
+- PUT validates actual bytes and MIME with a 5 MiB cap, 4096-pixel dimension caps and an 8-megapixel limit. An oversized request received by the handler returns HTTP 413. Other invalid images return HTTP 422. Confirmation validates the stored bytes again, including legacy direct uploads. The 5 MiB + 1 byte fixture previously outlasted a 10-second client deadline. The test now allows 75 seconds only for this fixture.
+- If upload failed before an object was committed, retry on the same draft. If the upload committed, re-sending identical bytes returns HTTP 200. A lost successful confirmation can be replayed with the same key and version. A corrupt object already committed through direct Storage keeps its draft unconfirmed. Start a new draft with a new key for that case. A failed or abandoned staging object stays in private draft Storage and outside the confirmed vault. There is no automatic cleanup job.
+- Isolated metadata confirms the bucket is private, the two scoped Storage policies exist, RLS is enabled on the four KAN-7 tables, and authenticated users cannot read idempotency data or execute the write RPC.
+
+## AC traceability
+
+| AC | Evidence and status |
+|---|---|
+| 1 | Isolated direct Supabase Auth session with concurrent draft creation, stable IDs and private PNG/JPEG/WebP staging. Verified baseline. |
+| 2 | Oversized 413; corrupt, truncated, unsupported and MIME mismatch 422; no confirmed row. Mocked unauthorized creation, added live unauthorized create and staging assertions. |
+| 3 | Versioned draft editing and review, transactional confirmation, two ordered medicines and unknown fields read back explicitly as null. Verified isolated baseline. |
+| 4 | Missing-image denial and recovery, identical upload replay, concurrent same-key confirmation, stable successful replay, changed-payload key conflict and one record. The retry test repeats the request after commit; it does not inject a network timeout. Independent image deduplication is M1-05. |
+| 5 | Distinct authenticated patient receives draft 404 and Storage denial, with no prescription or medicine rows through RLS. Verified isolated baseline. |
+| 6 | Truncated and MIME-mismatched objects introduced through direct Storage remain draft-only after confirmation returns 422. Verified isolated baseline. |
+| 7 | Blocked pending the authoritative M1-09 grant model and revocation operations, plus M1-01 trusted identity/session contract. Self-only checks and static RLS do not prove a grant-revocation race. Final integration needs the same grant and lock ordering on confirmation/revocation and live authorization on database and image reads. |
+| 8 | Shared synthetic PNG/JPEG/WebP byte fixtures verify the backend contract. Android, iOS and browser-originated end-to-end proofs remain pending. These fixtures were not captured on devices and do not verify CORS or the Flutter OTP session handoff. The handler now implements an exact-origin preflight contract. Live gateway and browser evidence for this revision is pending. |
+
+M1-05 / KAN-9 is In Progress and owns independent duplicate image/normalized-ID detection. M1-09 / KAN-13 is To Do and owns grants and revocation. Keep the idempotency lookup ahead of any future duplicate check. Keep patient scope live on every read and check grants under transaction locks when cross-patient upload is added.
+
+## Setup and repeatable manual Postman demonstration
+
+1. Import [collection](kan-7.postman_collection.json) and [environment template](kan-7.postman_environment.json). Select the environment, enter the isolated project's publishable key and synthetic emails locally, and store passwords in Postman Vault as described in the [step-by-step guide](postman-guide.md). Leave shared/exported values blank. Never use a service-role key.
+2. Run both sign-in requests. Run Create draft twice without changing the key and compare IDs. Requests capture the returned draft ID, path and version.
+3. While the draft is open, attach `fixtures/truncated.png` as Binary under Reject truncated PNG and expect 422. Use `fixtures/valid.png` for MIME mismatch with the JPEG header and expect 422. For a size probe, generate a disposable file using `node -e "require('node:fs').writeFileSync('oversized.png',Buffer.alloc(5242881),{flag:'wx'})"`, attach it and expect 413 with a Postman timeout over 75 seconds. A transport timeout fails the check.
+4. Stage `fixtures/valid.png` using PUT and expect 201. Send the same file again and expect 200. Read the draft, edit it, try confirmation before review and expect 409, then review the returned version. Confirm twice using the same key and version. Both return 200 and the collection checks the same prescription ID. The binary requests are manual because Postman imports no machine-specific file paths.
+5. Download the private object as owner, then run the other patient's draft, image and prescription checks. The other patient's prescription query returns an empty array. Repeat with a fresh draft/key for each alternate format using `image/jpeg` with `fixtures/valid.jpeg` and `image/webp` with `fixtures/valid.webp`. Re-run owner sign-in to start a fresh key set.
+6. API details and representative request/response bodies are in [OpenAPI](kan-7.openapi.json) and [synthetic examples](synthetic-examples.json). Clean up local temporary fixtures and clear local secrets after the demonstration.
+
+Automated commands and the secure launcher are documented in [the test guide](../../tests/prescription-integration.md). Run Node's mocked suite and the isolated live test separately. The HTML lists checks, sanitized routes, status codes, fixture labels and transport timing. Previous verified results were 19 mocked checks and 21 live checks.
+
+Advisor review on the isolated project found an intentional no-policy notice for the service-only request results table, four informational unindexed patient/uploader FKs, and a project-wide leaked-password protection warning. Review the two performance indexes per table based on production query patterns. Leave Auth settings and other modules to the project owner.
+
+Sources: [KAN-7](https://arogyafilesystem.atlassian.net/browse/KAN-7), [M1-01](https://arogyafilesystem.atlassian.net/browse/KAN-5), [M1-05](https://arogyafilesystem.atlassian.net/browse/KAN-9), [M1-09](https://arogyafilesystem.atlassian.net/browse/KAN-13), [Storage access control](https://supabase.com/docs/guides/storage/security/access-control), [Auth sessions](https://supabase.com/docs/guides/auth/sessions), [Supabase encryption](https://supabase.com/security).
+
+## December 7 regression result
+
+- Mocked suite: 19 passed, zero failures or skips.
+- Prior verified baseline: 21 live checks passed, including cross-patient reads.
+- Intermediate sprint run: 19 passed, owner-side oversized PUT returned 413 in 57.45 seconds, and the second synthetic account returned HTTP 400 invalid_credentials.
+- Latest sprint run: 18 passed, two failed, and two cross-patient assertions were not reached. The 5 MiB + 1 byte fixture had no client body-send milestone before the 75-second timeout. Other invalid-media, recovery, versioning, confirmation, and all three image format checks passed. The second account again returned HTTP 400 invalid_credentials.
+- Archived report: kan-7-integration-5f2cb9ec-7a11-4ff7-b6fd-046337643b9d.html, in the durable sprint-evidence backup. The transport timeout and credential failure are separate. Neither counts as a passing check.
+
+The Postman assets passed local structural checks, including all request scripts and rendered JSON bodies. The collection was not executed in the Postman app. The Node harness supplied the isolated HTTP evidence.
+
+See the [acceptance report](acceptance-report.md) for current evidence and [authentication proposal](auth-integration-proposal.md) for the M1-01/M1-02 OTP handoff.
+
+## Browser configuration and fresh verification
+
+Set the Edge Function environment variable `KAN7_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins. HTTP loopback origins are supported for development. Configure no path, trailing slash, or wildcard. Preflight checks the route method and required headers and returns 204 without a bearer. Application requests retain Auth validation. Function-generated errors include CORS headers for allowed origins. The isolated version 5 gateway returned 204 for the loopback origin, 403 for a denied origin, and 401 for a tokenless PUT. Gateway-generated responses can have different CORS headers. The Postman scripts and OpenAPI assets were structurally checked. The AC7 fixture passed for synthetic prescription and medicine reads, and its temporary policy was rolled back. See the [Postman testing guide](postman-guide.md).
