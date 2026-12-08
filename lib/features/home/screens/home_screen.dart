@@ -20,24 +20,23 @@ class HomeScreen extends StatelessWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.account_balance_wallet),
-            tooltip: p.t('wallet'),
+            tooltip: 'Wallet',
             onPressed: () => context.push('/wallet'),
           ),
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
-            tooltip: p.t('sign_out'),
+            tooltip: 'Sign Out',
             onPressed: () async {
               final confirm = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  // FIXED - Hardcoded Telugu / English vadakudadhu - t() vadali
-                  title: Text(p.t('sign_out')),
-                  content: Text(p.t('sign_out_confirm')),
+                  title: const Text('Sign Out?'),
+                  content: const Text('Malli login cheyyali - Language matram save avthundi.'),
                   actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(p.t('cancel'))),
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
                     TextButton(
                       onPressed: () => Navigator.pop(ctx, true),
-                      child: Text(p.t('sign_out'), style: const TextStyle(color: Colors.red)),
+                      child: const Text('Sign Out', style: TextStyle(color: Colors.red)),
                     ),
                   ],
                 ),
@@ -61,14 +60,13 @@ class HomeScreen extends StatelessWidget {
                 color: const Color(0xFFFFE8E8),
                 borderRadius: BorderRadius.circular(16),
               ),
-              // FIXED - const Row vadakudadhu - p.t() vadali kabatti const theesanu
-              child: Row(
+              child: const Row(
                 children: [
-                  const Icon(Icons.emergency, color: AppColors.red, size: 36),
-                  const SizedBox(width: 12),
+                  Icon(Icons.emergency, color: AppColors.red, size: 36),
+                  SizedBox(width: 12),
                   Text(
-                    p.t('emergency_sos'),
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.red),
+                    'Emergency SOS',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.red),
                   ),
                 ],
               ),
@@ -95,6 +93,7 @@ class HomeScreen extends StatelessWidget {
               color: AppColors.green,
               onTap: () => context.push('/find-pharmacy'),
             ),
+            // FIXED - Ikkada main bug - Mundu my_prescriptions undhi
             HomeCard(
               title: p.t('reminders'),
               subtitle: p.t('reminders'),
@@ -102,6 +101,7 @@ class HomeScreen extends StatelessWidget {
               color: AppColors.orange,
               onTap: () => context.push('/reminders'),
             ),
+            // FIXED - Ikkada kuda my_prescriptions undhi
             HomeCard(
               title: p.t('family'),
               subtitle: p.t('family'),
