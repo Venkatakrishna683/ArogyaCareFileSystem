@@ -18,4 +18,6 @@ All 21 mocked tests passed. Isolated Edge Function version 5 returned 204 for an
 
 M1-01 and M1-02 own the OTP-to-session handoff. M1-09 owns the AC7 grant/revocation contract. The isolated SQL fixture covers read denial only. M1-05 owns independent duplicate detection. AC8 needs actual Android, iOS and browser upload evidence. See the [authentication proposal](auth-integration-proposal.md).
 
-Newman executed both isolated Postman CORS requests and passed all five assertions. Fresh authenticated Node and Postman lifecycle evidence is pending the confirmed synthetic-account run.
+Newman executed both isolated Postman CORS requests and passed all five assertions. The authenticated Node suite passed 23 of 24 checks. The oversized upload timed out before a response. The database showed no stored object or confirmed prescription for the failed attempt. A targeted authenticated retry returned HTTP 413, corroborated by function and gateway logs, with an open draft, no stored image and no confirmed prescription. The authenticated Postman run received all 27 expected HTTP statuses. One fixture assertion failed and the collection now submits the two medicines it expects to read back. Actual Flutter OTP, the M1-09 grant and revocation contract, and platform-specific AC8 evidence remain open.
+
+Targeted authenticated read-back of the corrected Postman fixture is pending.

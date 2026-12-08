@@ -179,14 +179,21 @@ try {
   try {
     await step('Independent oversized PUT rejects 5 MiB + 1 byte and leaves Storage empty', async () => {
       const sample = await create(runId + '-oversize');
-      const response = await request(edge + '/drafts/' + sample.id + '/image', {
-        method: 'PUT', token: owner.token, mime: 'image/png',
-        body: Buffer.alloc(5 * 1024 * 1024 + 1), fixture: 'oversized upload',
-      });
-      expectStatus(response, [413]);
-      assert.equal((await response.json()).error, 'Prescription image exceeds 5 MiB');
+      let uploadError;
+      try {
+        const response = await request(edge + '/drafts/' + sample.id + '/image', {
+          method: 'PUT', token: owner.token, mime: 'image/png',
+          body: Buffer.alloc(5 * 1024 * 1024 + 1), fixture: 'oversized upload',
+        });
+        expectStatus(response, [413]);
+        assert.equal((await response.json()).error, 'Prescription image exceeds 5 MiB');
+      } catch (error) {
+        uploadError = error;
+      }
       expectStatus(await request('/storage/v1/object/authenticated/' + bucket + '/' + sample.image_path, owner), [400, 404]);
       assert.deepEqual(await json('/rest/v1/prescriptions?draft_id=eq.' + sample.id, owner), []);
+      assert.equal((await json(edge + '/drafts/' + sample.id, owner)).status, 'draft');
+      if (uploadError) throw uploadError;
     });
   } catch (error) {
     if (oversizedOnly) throw error;

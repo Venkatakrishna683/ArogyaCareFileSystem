@@ -282,7 +282,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"version\": {{draft_version}},\n  \"doctor_name\": \"Synthetic Doctor\",\n  \"hospital_name\": \"Demo Clinic\",\n  \"issue_date\": \"2026-01-15\",\n  \"medicines\": [\n    {\n      \"name\": \"Synthetic Medicine A\",\n      \"morning\": false\n    }\n  ]\n}",
+              "raw": "{\n  \"version\": {{draft_version}},\n  \"doctor_name\": \"Synthetic Doctor\",\n  \"hospital_name\": \"Demo Clinic\",\n  \"issue_date\": \"2026-01-15\",\n  \"medicines\": [\n    {\n      \"name\": \"Synthetic Medicine A\",\n      \"morning\": false\n    },\n    {\n      \"name\": \"Synthetic Medicine B\",\n      \"morning\": true\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
