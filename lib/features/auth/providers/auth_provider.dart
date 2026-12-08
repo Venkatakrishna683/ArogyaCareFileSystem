@@ -46,7 +46,16 @@ class AuthProvider extends ChangeNotifier {
     final savedUserId = prefs.getString('saved_user_id');
     if (savedPhone != null && savedUserId != null) {
       try {
-        profile = await _service.getProfileById(savedUserId);
+        // FIXED - Frontend - getProfileById ippudu Map isthadhi - ProfileModel kaadu
+        final data = await _service.getProfileById(savedUserId);
+        profile = ProfileModel(
+          userId: data['userId'] as String,
+          phone: savedPhone,
+          locale: data['locale'] as String? ?? locale,
+          requestedRole: data['requestedRole'] as String? ?? 'patient',
+          effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['patient']),
+          isApproved: data['isApproved'] as bool? ?? true,
+        );
         phone = savedPhone;
       } catch (e) {
         debugPrint('Restore failed, using saved: $e');
@@ -66,7 +75,6 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> restoreOtpState() async {
     final prefs = await SharedPreferences.getInstance();
-    // FIXED - AC7 - pending_phone ni restore cheyyi - Idi ledu kabatte Refresh ki number pothundhi
     final pendingPhone = prefs.getString('pending_phone');
     if (pendingPhone != null && profile == null) {
       phone = pendingPhone;
@@ -104,6 +112,8 @@ class AuthProvider extends ChangeNotifier {
         final secs = err.split('_')[1];
         error = '${t('wait')} ${secs}s';
       } else if (err == 'LIMIT_REACHED') {
+        _timer?.cancel();      // ADD - Timer aapali
+        resendCooldown = 0;    // ADD - Resend button ravali - Please wait povali
         error = t('limit');
       } else {
         error = err;
@@ -132,13 +142,21 @@ class AuthProvider extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      profile = await _service.verifyOtp(phoneNumber, otp);
-      phone = phoneNumber;
+      // FIXED - Frontend - verifyOtp ippudu Map isthadhi - Daanini ProfileModel ga marchali
+      final data = await _service.verifyOtp(phoneNumber, otp);
+      profile = ProfileModel(
+        userId: data['userId'] as String,
+        phone: data['phone'] as String,
+        locale: data['locale'] as String? ?? locale,
+        requestedRole: data['requestedRole'] as String? ?? 'patient',
+        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['patient']),
+        isApproved: data['isApproved'] as bool? ?? true,
+      );
+      phone = AuthService.normalizePhone(phoneNumber);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('saved_phone', phone!);
       await prefs.setString('saved_user_id', profile!.userId);
       await prefs.setString('saved_language', selectedLanguage);
-      // FIXED - AC7 - Verify ayyaka pending_phone clear cheyyi - Leka pothe malli OTP ki veltadhi
       await prefs.remove('pending_phone');
       isLoading = false;
       notifyListeners();
@@ -186,7 +204,6 @@ class AuthProvider extends ChangeNotifier {
     final lang = prefs.getString('saved_language') ?? selectedLanguage;
     await prefs.remove('saved_phone');
     await prefs.remove('saved_user_id');
-    // FIXED - AC7 - SignOut ki pending kuda clear cheyyi
     await prefs.remove('pending_phone');
     await prefs.setString('saved_language', lang);
     profile = null;

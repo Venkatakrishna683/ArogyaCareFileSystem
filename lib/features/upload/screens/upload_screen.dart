@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../../core/widgets/primary_button.dart';
 import '../providers/upload_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 
 class UploadScreen extends StatelessWidget {
   const UploadScreen({super.key});
@@ -21,8 +22,10 @@ class _UploadView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.watch<UploadProvider>();
+    // FIXED - Language kosam AuthProvider kavali - UploadProvider lo t() ledu
+    final auth = context.watch<AuthProvider>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Upload Prescription')),
+      appBar: AppBar(title: Text(auth.t('upload_prescription_title'))),
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -37,54 +40,51 @@ class _UploadView extends StatelessWidget {
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: Colors.grey.shade300),
                 ),
-                // Image.file ki badulu Image.memory - Web lo kuda pani chesthadhi
                 child: p.imageBytes != null
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(16),
                         child: Image.memory(p.imageBytes!, fit: BoxFit.cover),
                       )
-                    : const Column(
+                    // FIXED - const theesanu - auth.t() vadali kabatti
+                    : Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.camera_alt, size: 60, color: Colors.teal),
-                          SizedBox(height: 12),
-                          Text('Photo Upload Cheyyandi', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                          Text('Prescription / Certificate emaina pettocchu'),
+                          const Icon(Icons.camera_alt, size: 60, color: Colors.teal),
+                          const SizedBox(height: 12),
+                          Text(auth.t('photo_upload'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                          Text(auth.t('photo_upload_desc')),
                         ],
                       ),
               ),
             ),
             const SizedBox(height: 12),
             Row(children: [
-              Expanded(child: OutlinedButton.icon(onPressed: () => p.pickImage(ImageSource.camera), icon: const Icon(Icons.camera), label: const Text('Camera'))),
+              Expanded(child: OutlinedButton.icon(onPressed: () => p.pickImage(ImageSource.camera), icon: const Icon(Icons.camera), label: Text(auth.t('camera')))),
               const SizedBox(width: 12),
-              Expanded(child: OutlinedButton.icon(onPressed: () => p.pickImage(ImageSource.gallery), icon: const Icon(Icons.photo), label: const Text('Gallery'))),
+              Expanded(child: OutlinedButton.icon(onPressed: () => p.pickImage(ImageSource.gallery), icon: const Icon(Icons.photo), label: Text(auth.t('gallery')))),
             ]),
             const SizedBox(height: 16),
             if (p.isLoading) const CircularProgressIndicator(),
             if (p.ocrText.isNotEmpty)
               Expanded(child: SingleChildScrollView(child: Text(p.ocrText))),
             const SizedBox(height: 12),
-            // FIXED - Provider tho match ayyela marchanu
             PrimaryButton(
-              text: 'Save Prescription',
+              text: auth.t('save_prescription'),
               isLoading: p.isLoading,
               onPressed: () async {
                 if (p.imageBytes == null) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Mundu photo select cheyyandi')),
+                    SnackBar(content: Text(auth.t('select_photo_first'))),
                   );
                   return;
                 }
-                // FIXED: mundhu `final ok = bool` undedhi, ippudu `String? error`
                 final error = await p.saveToSupabase();
                 if (error == null && context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Nijanga Saved! Wallet lo Rs.2 vachayi')),
+                    SnackBar(content: Text(auth.t('saved_wallet'))),
                   );
                   context.pop();
                 } else if (context.mounted) {
-                  // Ippudu asalu error enti kanipisthadhi, "Save avvaledu" ani blind ga raadu
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text('Error: $error'),
