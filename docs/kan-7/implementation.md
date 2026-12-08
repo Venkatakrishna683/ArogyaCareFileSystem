@@ -56,7 +56,7 @@ Sources: [KAN-7](https://arogyafilesystem.atlassian.net/browse/KAN-7), [M1-01](h
 - Latest sprint run: 18 passed, two failed, and two cross-patient assertions were not reached. The 5 MiB + 1 byte fixture had no client body-send milestone before the 75-second timeout. Other invalid-media, recovery, versioning, confirmation, and all three image format checks passed. The second account again returned HTTP 400 invalid_credentials.
 - Archived report: kan-7-integration-5f2cb9ec-7a11-4ff7-b6fd-046337643b9d.html, in the durable sprint-evidence backup. The transport timeout and credential failure are separate. Neither counts as a passing check.
 
-The Postman assets passed local structural checks, including all request scripts and rendered JSON bodies. The collection was not executed in the Postman app. The Node harness supplied the isolated HTTP evidence.
+The Postman assets passed local structural checks, including all request scripts and rendered JSON bodies. Authenticated collection requests were executed by Newman using an in-memory credential adapter for the desktop Vault steps. The Node harness supplied the isolated HTTP evidence.
 
 See the [acceptance report](acceptance-report.md) for current evidence and [authentication proposal](auth-integration-proposal.md) for the M1-01/M1-02 OTP handoff.
 
@@ -67,3 +67,11 @@ Set the Edge Function environment variable `KAN7_ALLOWED_ORIGINS` to a comma-sep
 The authenticated isolated run completed 23 of 24 checks on 8 December 2026. The 5,242,881-byte PUT timed out after 75,016 ms and the client did not observe body-send completion. The isolated function and gateway logs had no matching PUT or oversized-rejection marker for that draft. The database showed the draft still open with no stored object or confirmed prescription. Server receipt and HTTP 413 remain unverified for this attempt. The targeted runner now verifies Storage, prescription rows and draft status even when the upload fails.
 
 The oversized-only authenticated retry passed against the same deployment. The 5,242,881-byte PUT returned HTTP 413 with ?Prescription image exceeds 5 MiB?. The client recorded body-send completion at 25,446 ms and completion at 26,822 ms. At 16:35:27 UTC the isolated function logged its 413 rejection and the gateway logged the PUT as 413. The Storage lookup returned HTTP 400, the prescription query returned an empty array, and an independent database check confirmed the draft remained open with neither a stored object nor a confirmed prescription. No backend change was needed to obtain this result.
+
+## Final isolated evidence
+
+All 24 distinct isolated live checks have passing evidence across two reports. The full authenticated run passed 23 of 24; the oversized-only retry passed the remaining check with HTTP 413, no stored object, no confirmed prescription and an open draft.
+
+Authenticated Newman completed all 27 expected HTTP responses and passed 37 of 38 assertions on its first run. The only failure was a one-medicine fixture paired with a two-position assertion. After correcting the fixture, the focused live rerun returned 200 for ordered medicine read-back and passed 7 of 7 requests and 9 of 9 assertions. The suite used confirmed synthetic accounts and no credentials or tokens are included in the evidence.
+
+M1-01/M1-02 must supply the actual Flutter OTP-to-Supabase session handoff. Full AC7 requires M1-09 patient grant revocation at confirmation commit and on later reads, including Storage. AC8 still needs actual Android, iOS and browser app evidence. The isolated synthetic format tests and authenticated origin-bearing upload verify the backend contract.

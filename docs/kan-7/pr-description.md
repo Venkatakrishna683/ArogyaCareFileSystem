@@ -1,23 +1,21 @@
-# KAN-7 V3 prescription core and secure upload lifecycle
+# KAN-7 ? Prescription core and secure upload lifecycle
 
 Designated reviewer **rameshn3**.
 
-## Summary
+## Scope
 
-- Stage private images with byte, size and MIME validation.
-- Edit and review versioned drafts, then save prescriptions and medicine rows atomically.
-- Replay idempotent create/confirm requests and deny cross-patient access.
-- Exercise confirmation replay after discarding the first HTTP response body and support exact-origin browser preflight.
-- Include OpenAPI, importable Postman assets, synthetic files and a manual demonstration.
+- Create private patient-scoped drafts, stage validated PNG, JPEG and WebP files, edit and review versioned rows, and confirm prescriptions and medicines atomically.
+- Honor Idempotency-Key on create and confirm, enforce bearer and patient scope, and allow exact-origin browser preflight.
+- Publish OpenAPI, Postman, synthetic fixtures and a repeatable isolated test guide.
 
 ## Verification
 
-All 21 mocked tests passed. Isolated Edge Function version 5 returned 204 for an allowlisted PUT preflight, 403 for an unapproved origin, and 401 for a tokenless PUT. The isolated rollback-only fixture confirmed that a simulated revocation hid a synthetic prescription and its medicine rows. The prior authenticated baseline passed 21 checks. Other historical runs captured HTTP 413 and all three image formats, an oversized transport timeout, and a second-account authentication failure. See the [acceptance report](acceptance-report.md) and [Postman guide](postman-guide.md) for current evidence and remaining checks.
+21 mocked tests passed. All 24 distinct isolated live checks have passing evidence across two reports. The full authenticated run passed 23 of 24; the oversized-only retry passed the remaining check with HTTP 413, no stored object, no confirmed prescription and an open draft.
 
-## Dependencies before final integration
+Authenticated Newman completed all 27 expected HTTP responses and passed 37 of 38 assertions on its first run. The only failure was a one-medicine fixture paired with a two-position assertion. After correcting the fixture, the focused live rerun returned 200 for ordered medicine read-back and passed 7 of 7 requests and 9 of 9 assertions. The suite used confirmed synthetic accounts and no credentials or tokens are included in the evidence.
 
-M1-01 and M1-02 own the OTP-to-session handoff. M1-09 owns the AC7 grant/revocation contract. The isolated SQL fixture covers read denial only. M1-05 owns independent duplicate detection. AC8 needs actual Android, iOS and browser upload evidence. See the [authentication proposal](auth-integration-proposal.md).
+The rollback-only AC7 fixture passed for prescription and medicine reads. See the [acceptance report](docs/kan-7/acceptance-report.md), [API contract](docs/kan-7/kan-7.openapi.json) and [Postman guide](docs/kan-7/postman-guide.md).
 
-Newman executed both isolated Postman CORS requests and passed all five assertions. The authenticated Node suite passed 23 of 24 checks. The oversized upload timed out before a response. The database showed no stored object or confirmed prescription for the failed attempt. A targeted authenticated retry returned HTTP 413, corroborated by function and gateway logs, with an open draft, no stored image and no confirmed prescription. The authenticated Postman run received all 27 expected HTTP statuses. One fixture assertion failed and the collection now submits the two medicines it expects to read back. Actual Flutter OTP, the M1-09 grant and revocation contract, and platform-specific AC8 evidence remain open.
+## Dependencies
 
-Targeted authenticated read-back of the corrected Postman fixture is pending.
+M1-01/M1-02 must supply the actual Flutter OTP-to-Supabase session handoff. Full AC7 requires M1-09 patient grant revocation at confirmation commit and on later reads, including Storage. AC8 still needs actual Android, iOS and browser app evidence. The isolated synthetic format tests and authenticated origin-bearing upload verify the backend contract. M1-05 owns independent duplicate detection.
