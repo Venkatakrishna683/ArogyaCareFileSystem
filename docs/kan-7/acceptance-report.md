@@ -31,3 +31,10 @@ The authenticated Newman run on 8 December 2026 used both confirmed synthetic us
 All 24 distinct isolated live checks have passing evidence across two reports. The full authenticated run passed 23 of 24; the oversized-only retry passed the remaining check with HTTP 413, no stored object, no confirmed prescription and an open draft.
 
 Authenticated Newman completed all 27 expected HTTP responses and passed 37 of 38 assertions on its first run. The only failure was a one-medicine fixture paired with a two-position assertion. After correcting the fixture, the focused live rerun returned 200 for ordered medicine read-back and passed 7 of 7 requests and 9 of 9 assertions. The suite used confirmed synthetic accounts and no credentials or tokens are included in the evidence.
+
+## Integration recheck
+
+Scratch merge simulation passed for PR #7 against main and the current M1-01/M1-02 refs. Functional compatibility is blocked by the Flutter OTP-to-Supabase session handoff. See the [minimal integration proposal](auth-integration-proposal.md).
+
+- AC7. The isolated confirmation RPC locks the draft. The isolated public schema has only the four KAN-7 tables and contains no patient-grant model. The temporary read-denial policy from the passing fixture was absent. An actual concurrent confirmation and grant revocation test requires M1-09's transaction-time grant check and Storage revocation contract.
+- AC8. Repository PNG (72 bytes), JPEG (631 bytes) and WebP (36 bytes) fixtures matched the successful isolated harness bytes. Both focused image tests passed. The existing isolated authenticated Origin-bearing upload and preflight establish the server contract. The workspace did not have Flutter, adb or xcrun on PATH. Actual Android, iOS and browser app uploads with Flutter-issued tokens remain unverified.

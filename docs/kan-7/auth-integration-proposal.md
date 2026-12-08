@@ -43,3 +43,15 @@ create policy profile_update_self on public.profiles for update to authenticated
 Validate tomorrow against an isolated Auth configuration with test phone OTP, expired and incorrect codes, app restart, token refresh, logout and two synthetic users. Compare the Auth UUID, profile primary key and prescription actor, then verify own-patient access and cross-patient denial. Discuss migration ownership and remove demo paths as part of the implementation review.
 
 [Supabase phone sign-in](https://supabase.com/docs/reference/dart/auth-signinwithotp) · [OTP verification](https://supabase.com/docs/reference/dart/auth-verifyotp) · [Auth state changes](https://supabase.com/docs/reference/dart/auth-onauthstatechange) · [Session lifecycle](https://supabase.com/docs/guides/auth/sessions)
+
+## Verified branch handoff for PR #7
+
+Latest fetched refs were main `91043af`, backend-only-m1-01 `3f64351`, pr-auth-ui `242c554`, ui-changes `d73c4cb` and PR #7 `e79b802`. Scratch merge simulations were clean. Both M1-02 refs are already in main's ancestry. The ui-changes file changes were reverted, so a corrected M1-02 PR needs new commits against recovered main.
+
+| Owner | Current contract and minimum change |
+| --- | --- |
+| M1-01 | `supabase/functions/verifyOtp/index.ts:10?25` has a demo success without session issuance and directs real numbers to Supabase Auth. Configure native phone OTP in the shared Supabase project and remove the demo success from the real sign-in path. `supabase/functions/getMe/index.ts:5?22` and `supabase/functions/updatePreferences/index.ts:5?28` already validate existing bearers and derive identity from Auth. Align both with the agreed profile table. In a new migration starting from `supabase/migrations/01_users_table.sql:1?13`, replace broad anonymous CRUD with scoped RLS and least-privilege grants, and map verified legacy IDs to an Auth UUID foreign key. |
+| M1-02 | On recovered main, `lib/features/auth/services/auth_service.dart:25?115` verifies in `otp_attempts` and reads or writes `profiles`. On ui-changes, lines 23?76 simulate delivery and return a demo ID. Switch the service to the agreed Supabase Auth flow and profile API. In `lib/features/auth/providers/auth_provider.dart:18,41?64,130?145,183?195` on main, derive login, restore, refresh and logout from the SDK session. Read the current access token and Auth UUID for protected requests. |
+| M1-03 | `supabase/functions/v1/handler.ts:153?172,195` accepts a genuine Supabase bearer and derives the actor UUID from Auth. Prescription foreign keys reference `auth.users.id`, independent of application profile table names. Keep this contract and confirm a synthetic Flutter OTP session can stage, review, confirm and read a private prescription once M1-01/M1-02 land. |
+
+Functional compatibility remains blocked. The isolated password-grant evidence covers the backend contract. The complete Flutter OTP login-to-confirmation flow remains unverified.
