@@ -8,8 +8,8 @@
 | 4 | A discarded confirmation response was replayed with the same key. One prescription and unchanged medicine rows remained. Failed staging stayed outside the vault. | None for the isolated checks. |
 | 5 | Second-user draft, prescription, medicines and Storage denial passed. Missing and invalid bearer returned 401. | None for the isolated checks. |
 | 6 | Truncated and mismatched images could not be confirmed and remained draft-only. | None for the isolated checks. |
-| 7 | Rollback-only fixture hid the prescription and medicine rows after revocation. | M1-09 grants, confirmation race and Storage revocation. |
-| 8 | Synthetic PNG, JPEG and WebP passed with private reads. Origin-bearing upload and gateway preflight passed. | Actual Android, iOS and browser app evidence. |
+| 7 | Both isolated fixture race orderings passed; SQL and REST row checks passed. Live private image GET still returned 200. | Open. Production M1-09 grant enforcement and live image revocation. |
+| 8 | Three distinct platform contract fixtures passed complete staging, confirmation, replay and access checks. | Actual Android, iOS and Flutter phone OTP platform evidence. |
 
 ## Candidate verification
 
@@ -38,3 +38,11 @@ Scratch merge simulation passed for PR #7 against main and the current M1-01/M1-
 
 - AC7. The isolated confirmation RPC locks the draft. The isolated public schema has only the four KAN-7 tables and contains no patient-grant model. The temporary read-denial policy from the passing fixture was absent. An actual concurrent confirmation and grant revocation test requires M1-09's transaction-time grant check and Storage revocation contract.
 - AC8. Repository PNG (72 bytes), JPEG (631 bytes) and WebP (36 bytes) fixtures matched the successful isolated harness bytes. Both focused image tests passed. The existing isolated authenticated Origin-bearing upload and preflight establish the server contract. The workspace did not have Flutter, adb or xcrun on PATH. Actual Android, iOS and browser app uploads with Flutter-issued tokens remain unverified.
+
+## AC7 and AC8 targeted isolated run
+
+AC7 remains open. The isolated fixture serialized both orderings around the grant row. Confirmation-first committed one prescription and two medicines, then revocation committed. Revocation-first committed first, the waiting confirmation was denied, and zero prescriptions were saved. In both runs the second backend requested the lock before the first transaction released it and acquired it afterwards. SQL RLS returned zero prescriptions, medicines and Storage object rows to the revoked owner. Live REST returned HTTP 200 with an empty prescription array, but a previously readable private image URL still returned HTTP 200. The harness stopped at that first Storage failure. The reason for the SQL/HTTP discrepancy was not established. In a separate rollback-only check the unchanged production confirmation RPC still accepted the revoked-first draft, demonstrating the missing M1-09 grant check. No production code changed. The fixture schema, functions and restrictive policies were removed and their absence was verified.
+
+AC8 platform-contract fixture coverage passed 3 of 3 on isolated version 5. The Android case used a camera-style JPEG with EXIF orientation, iOS used a synthetic portrait screenshot PNG, and web used a distinct landscape PNG with browser-origin preflight. Each performed private staging, versioned editing, review, confirmation and same-key replay. All returned identical record and medicine schemas, one confirmed row, and identical replay payloads. The owner read matching bytes (200); the second patient and public image route were denied (400). Web upload preflight returned 204. These are representative HTTP fixtures. Native Android and iOS application runs, and platform runs through Flutter phone OTP, remain unverified.
+
+Observed AC7 waits were about 5.44 seconds for revocation after confirmation and 20.25 seconds for confirmation after revocation. The first revocation-first attempt ran sequentially, so the ordering was repeated with an explicit transaction hold to prove overlap. The 9 December 2026 targeted report recorded eight passing checks and one failing HTTP revocation check.

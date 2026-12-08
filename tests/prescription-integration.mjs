@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
-import { writeFile } from 'node:fs/promises';
+import { access, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
 
 // A synthetic 1×1 PNG. Keep the same bytes for upload, download and preview.
 const image = Buffer.from(
@@ -39,6 +41,8 @@ const details = {
   ],
 };
 const oversizedOnly = process.argv.includes('--oversized-only');
+const platformOnly = process.argv.includes('--platform-fixtures-only');
+const raceFixtures = process.argv.includes('--race-fixtures');
 const results = [];
 const requests = [];
 const responseDetails = new WeakMap();
@@ -176,6 +180,118 @@ try {
   const create = (key) => json(`${edge}/patients/${owner.id}/drafts`, {
     method: 'POST', token: owner.token, key,
   }, [201]);
+  if (platformOnly) {
+    const other = await step('Authenticate second synthetic patient for platform fixtures', () => signIn('other'));
+    assert.notEqual(owner.id, other.id);
+    const signature = image.subarray(0, 8);
+    const crc32 = (bytes) => {
+      let crc = 0xffffffff;
+      for (const byte of bytes) {
+        crc ^= byte;
+        for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+      const content = Buffer.concat([Buffer.from(type), data]);
+      const out = Buffer.alloc(12 + data.length);
+      out.writeUInt32BE(data.length);
+      content.copy(out, 4);
+      out.writeUInt32BE(crc32(content), out.length - 4);
+      return out;
+    };
+    const screenshot = (width, height, intensity) => {
+      const header = Buffer.alloc(13);
+      header.writeUInt32BE(width);
+      header.writeUInt32BE(height, 4);
+      header.set([8, 2], 8);
+      const rows = Buffer.alloc((width * 3 + 1) * height, intensity);
+      for (let y = 0; y < height; y++) rows[y * (width * 3 + 1)] = 0;
+      return Buffer.concat([signature, chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const jpeg = Buffer.from(alternateImages[0][1], 'base64');
+    // A camera-style JPEG with an independent EXIF orientation segment.
+    const exif = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010001000000000000','hex');
+    const browser = process.env.KAN7_TEST_BROWSER_ORIGIN;
+    assert(browser, 'Set KAN7_TEST_BROWSER_ORIGIN to the configured browser origin');
+    const fixtures = [
+      {name:'Android camera JPEG', mime:'image/jpeg', bytes:Buffer.concat([jpeg.subarray(0,2),exif,jpeg.subarray(2)]), origin:undefined},
+      {name:'iOS photo-library PNG screenshot', mime:'image/png', bytes:screenshot(24,48,100), origin:undefined},
+      {name:'Web file-picker PNG', mime:'image/png', bytes:screenshot(48,24,180), origin:browser},
+    ];
+    const schema = (value) => Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v===null?'null':Array.isArray(v)?v.map(schema):typeof v]));
+    let commonSchema;
+    async function prepare(f, label, detail) {
+      const draft = await create(runId+'-'+label);
+      const path = edge+'/drafts/'+draft.id;
+      if(f.origin) {
+        const preflight=await request(path+'/image',{method:'OPTIONS',preflight:'PUT',origin:f.origin});
+        expectStatus(preflight,[204]);
+        assert.equal(preflight.headers.get('access-control-allow-origin'),f.origin);
+      }
+      const upload = await request(path+'/image',{method:'PUT',...owner,body:f.bytes,mime:f.mime,origin:f.origin,fixture:f.name});
+      expectStatus(upload,[201]);
+      if(f.origin) assert.equal(upload.headers.get('access-control-allow-origin'),f.origin);
+      const edited=await json(path,{method:'PATCH',...owner,body:{version:draft.version,...detail}});
+      const reviewed=await json(path+'/review',{method:'POST',...owner,body:{version:edited.version}});
+      assert.equal(reviewed.reviewed_version,edited.version);
+      return {draft,path,version:reviewed.version};
+    }
+    function imageRoute(draft, visibility='authenticated') {
+      return '/storage/v1/object/'+visibility+'/'+bucket+'/'+draft.image_path;
+    }
+    for(const [i,f] of fixtures.entries()) {
+      await step(f.name+' staging, confirmation, schema, private image and replay', async () => {
+        const {draft,path,version}=await prepare(f,'platform-'+i,{...details, hospital_name:'Synthetic '+f.name});
+        const opts={method:'POST',...owner,key:runId+'-platform-confirm-'+i,body:{version},origin:f.origin};
+        const saved=await json(path+'/confirm',opts);
+        assert.deepEqual(await json(path+'/confirm',opts),saved);
+        assert.equal(saved.draft_id,draft.id);
+        assert.equal(saved.patient_id,owner.id);
+        assert.equal(saved.uploader_id,owner.id);
+        assert.equal(saved.image_content_type,f.mime);
+        assert.equal(saved.image_size_bytes,f.bytes.length);
+        assert.equal(saved.medicines.length,2);
+        const shape=schema(saved);
+        if(commonSchema) assert.deepEqual(shape,commonSchema);
+        commonSchema=shape;
+        const read=await request(imageRoute(draft),owner);
+        expectStatus(read,[200]);
+        assert.deepEqual(Buffer.from(await read.arrayBuffer()),f.bytes);
+        expectStatus(await request(imageRoute(draft),other),[400,401,403,404]);
+        expectStatus(await request(imageRoute(draft,'public')),[400,401,403,404]);
+        assert.equal((await json('/rest/v1/prescriptions?draft_id=eq.'+draft.id,owner)).length,1);
+        assert.deepEqual(await json('/rest/v1/prescriptions?draft_id=eq.'+draft.id,other),[]);
+      });
+    }
+    if (raceFixtures) {
+      if (!cloud) throw Error('AC7 race inputs require the isolated project');
+      const staged=[];
+      for (const order of ['confirmation-first','revocation-first']) {
+        const entry=await step('Stage real private image for AC7 '+order, () => prepare(fixtures[2],order,{...details,hospital_name:'KAN7 AC7 '+runId}));
+        staged.push({order,draftId:entry.draft.id,actor:owner.id,version:entry.version,imagePath:entry.draft.image_path});
+        const before=await request(imageRoute(entry.draft),owner);
+        expectStatus(before,[200]);
+        await before.body.cancel();
+      }
+      const ready=join(tmpdir(),'kan7-ac7-'+runId+'.json');
+      const signal=join(tmpdir(),'kan7-ac7-'+runId+'.verify');
+      await writeFile(ready,JSON.stringify({runId,staged}),{flag:'wx'});
+      console.log('AC7 runtime coordination: '+ready);
+      const deadline=Date.now()+6*60*1000;
+      while(Date.now()<deadline) {
+        try { await access(signal); break; } catch { await delay(1000); }
+      }
+      await step('Verify live REST and private image denial after AC7 fixture revocation',async()=>{
+        await access(signal);
+        for(const row of staged){
+          const params='?draft_id=eq.'+row.draftId;
+          assert.deepEqual(await json('/rest/v1/prescriptions'+params,owner),[]);
+          expectStatus(await request(imageRoute({image_path:row.imagePath}),owner),[400,401,403,404]);
+        }
+      });
+    }
+  } else {
   try {
     await step('Independent oversized PUT rejects 5 MiB + 1 byte and leaves Storage empty', async () => {
       const sample = await create(runId + '-oversize');
@@ -413,6 +529,7 @@ try {
       expectStatus(await request(downloadPath, other), [400, 401, 403, 404]);
       expectStatus(await request(`/storage/v1/object/public/${objectPath}`), [400, 401, 403, 404]);
     });
+  }
   }
 } catch (error) {
   const reason = error instanceof assert.AssertionError

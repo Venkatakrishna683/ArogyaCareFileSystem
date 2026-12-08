@@ -1,4 +1,4 @@
-param([switch]$OversizedOnly)
+param([switch]$OversizedOnly, [switch]$PlatformFixturesOnly, [switch]$RaceFixtures)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
@@ -32,6 +32,8 @@ $start = [System.Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $nodePath
 $start.Arguments = '"' + $test + '" --isolated-kan7'
 if ($OversizedOnly) { $start.Arguments += ' --oversized-only' }
+if ($PlatformFixturesOnly) { $start.Arguments += ' --platform-fixtures-only' }
+if ($RaceFixtures) { $start.Arguments += ' --race-fixtures' }
 $start.WorkingDirectory = (Get-Location).Path
 $start.UseShellExecute = $false
 $start.RedirectStandardOutput = $true

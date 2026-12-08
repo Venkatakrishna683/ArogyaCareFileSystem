@@ -79,3 +79,5 @@ M1-01/M1-02 must supply the actual Flutter OTP-to-Supabase session handoff. Full
 ## Integration readiness
 
 The latest authentication refs introduce no Git conflicts with PR #7. Successful Flutter OTP on the available source still issues no Supabase Auth session, bearer or authenticated UUID. The genuine-token contract remains unchanged. See the [auth handoff](auth-integration-proposal.md) and [AC7/AC8 evidence](acceptance-report.md).
+
+The three platform-contract fixtures passed the isolated lifecycle. AC7 remains open because the existing production confirmation path has no grant lock or check, and the live authenticated Storage URL returned 200 after fixture revocation. See the [targeted acceptance evidence](acceptance-report.md#ac7-and-ac8-targeted-isolated-run).

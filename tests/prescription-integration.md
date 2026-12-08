@@ -36,6 +36,16 @@ psql -h db.amnjhasquvkascwdjkqf.supabase.co -U postgres -d postgres -v owner_id=
 
 The fixture runs in a single transaction, compares visibility before and after a temporary restrictive policy takes effect, and rolls back. The database connection must be dedicated to this invocation. A SQL exception stops psql and disconnects, rolling back the transaction. Run against synthetic data when no other isolated regression is running. It exercises prescription and dependent medicine RLS. Storage access, confirmation races and the M1-09 grant lifecycle require separate integration evidence.
 
+### Platform contracts and concurrent AC7 fixture
+
+Run `tests/run-prescription-integration.ps1 -PlatformFixturesOnly -RaceFixtures` with the two confirmed isolated synthetic accounts and `KAN7_TEST_BROWSER_ORIGIN` set to the deployed loopback origin. This targets the platform fixtures instead of rerunning the full suite. It uses an Android-style EXIF JPEG, an iOS screenshot-style PNG, and a distinct landscape web file fixture. The web case sends the browser preflight and Origin header. The checks compare confirmation schema, stored bytes, owner and denied reads, and same-key replay. The runner is an HTTP fixture client and does not exercise native pickers or the Flutter OTP handoff.
+
+For the race, the harness stages two reviewed synthetic drafts with real private objects and writes a local coordination JSON containing the run ID and draft IDs. In the isolated project, set `kan7_fixture.run_id`, `kan7_fixture.confirm_first`, and `kan7_fixture.revoke_first` from that file in the same database session, then run [the race fixture SQL](kan7-ac7-race-fixture.sql). The fixture adds a private wrapper and restrictive read policies for those two tagged drafts. The wrapper locks the fixture grant and delegates authorized writes to the existing confirmation RPC.
+
+In two independent connections, run `select kan7_ac7_fixture.race(DRAFT_UUID, 'confirm', 8);` and `select kan7_ac7_fixture.race(DRAFT_UUID, 'revoke', 0);` for the confirmation-first draft. Start confirmation first. For the second draft start revocation with an eight-second hold, followed by confirmation with no hold. Verify distinct backend PIDs and that each second transaction requested the lock before the first finished and acquired it afterwards. Verify one confirmation, zero confirmations on the revoked-first draft, and denied subsequent reads as the synthetic owner. Create the coordination `.verify` marker once both revocations commit so the waiting harness can check live REST and Storage access.
+
+After evidence capture, drop policy `kan7_ac7_fixture_image` on `storage.objects` and policy `kan7_ac7_fixture_prescription` on `public.prescriptions`, then drop the two fixture functions, the grant table, and schema `kan7_ac7_fixture` in one transaction. These policies and the wrapper are isolated fixtures. M1-09 must supply the actual grant check and shared locking contract before this criterion can pass against the production route.
+
 The PowerShell launcher can collect both accounts interactively and open the generated report. It masks the inputs and passes the credentials to the Node child process only.
 
 ```powershell
