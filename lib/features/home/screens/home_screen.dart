@@ -30,7 +30,6 @@ class HomeScreen extends StatelessWidget {
               final confirm = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  // FIXED - Hardcoded Telugu / English vadakudadhu - t() vadali
                   title: Text(p.t('sign_out')),
                   content: Text(p.t('sign_out_confirm')),
                   actions: [
@@ -43,8 +42,9 @@ class HomeScreen extends StatelessWidget {
                 ),
               );
               if (confirm == true && context.mounted) {
-                await context.read<AuthProvider>().signOut();
-                if (context.mounted) context.go('/language');
+                // FIXED: SignOut result check chesi matrame navigate cheyyi
+                final ok = await context.read<AuthProvider>().signOut();
+                if (ok && context.mounted) context.go('/language');
               }
             },
           ),
@@ -61,7 +61,6 @@ class HomeScreen extends StatelessWidget {
                 color: const Color(0xFFFFE8E8),
                 borderRadius: BorderRadius.circular(16),
               ),
-              // FIXED - const Row vadakudadhu - p.t() vadali kabatti const theesanu
               child: Row(
                 children: [
                   const Icon(Icons.emergency, color: AppColors.red, size: 36),
@@ -108,12 +107,6 @@ class HomeScreen extends StatelessWidget {
               icon: Icons.family_restroom,
               color: Colors.purple,
               onTap: () => context.push('/family'),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              p.t('coming_soon'),
-              style: const TextStyle(color: Colors.grey),
-              textAlign: TextAlign.center,
             ),
           ],
         ),

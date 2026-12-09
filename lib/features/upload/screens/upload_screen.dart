@@ -22,7 +22,6 @@ class _UploadView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.watch<UploadProvider>();
-    // FIXED - Language kosam AuthProvider kavali - UploadProvider lo t() ledu
     final auth = context.watch<AuthProvider>();
     return Scaffold(
       appBar: AppBar(title: Text(auth.t('upload_prescription_title'))),
@@ -45,7 +44,6 @@ class _UploadView extends StatelessWidget {
                         borderRadius: BorderRadius.circular(16),
                         child: Image.memory(p.imageBytes!, fit: BoxFit.cover),
                       )
-                    // FIXED - const theesanu - auth.t() vadali kabatti
                     : Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -78,6 +76,7 @@ class _UploadView extends StatelessWidget {
                   );
                   return;
                 }
+                // Frontend-only - Supabase Backend M1-01 - UploadProvider.saveToSupabase() must use Supabase JWT session - No synthetic IDs - Backend verifies JWT.
                 final error = await p.saveToSupabase();
                 if (error == null && context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -85,10 +84,12 @@ class _UploadView extends StatelessWidget {
                   );
                   context.pop();
                 } else if (context.mounted) {
+                  // FIXED: Raw backend error user ki vaddu - Log lo matrame, user ki localized message
+                  debugPrint('Upload error: $error');
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Error: $error'),
-                      duration: const Duration(seconds: 8),
+                      content: Text(auth.t('retry')),
+                      duration: const Duration(seconds: 4),
                       backgroundColor: Colors.red,
                     ),
                   );

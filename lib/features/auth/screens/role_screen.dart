@@ -10,7 +10,6 @@ class RoleScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.watch<AuthProvider>();
 
-    // FIXED - Roles - Desc ni direct English lo rayakudadhu - Key pettali
     final roles = [
       {'key': 'patient', 'icon': Icons.person, 'desc_key': 'patient_desc'},
       {'key': 'doctor', 'icon': Icons.local_hospital, 'desc_key': 'doctor_desc'},
@@ -35,7 +34,6 @@ class RoleScreen extends StatelessWidget {
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Color(0xFF0F2A44)),
             ),
             const SizedBox(height: 6),
-            // FIXED - Subtitle kuda t() tho ravali - Leka pothe Hindi lo kuda English vasthadhi
             Text(
               p.t('choose_role_sub'),
               style: const TextStyle(fontSize: 14, color: Colors.black54),
@@ -48,7 +46,17 @@ class RoleScreen extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 12),
                 child: InkWell(
                   onTap: () async {
-                    await p.requestRole(r['key'] as String);
+                    // STEP 4 FIX - requestRole bool ni check cheyyi - p.error ni kaadu
+                    // Server success ayithe matrame Home ki - Fail ayithe Role Screen lone undu
+                    final ok = await p.requestRole(r['key'] as String);
+                    if (!ok) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(p.error ?? p.t('retry'))),
+                        );
+                      }
+                      return;
+                    }
                     if (context.mounted) context.go('/home');
                   },
                   borderRadius: BorderRadius.circular(12),
@@ -80,7 +88,6 @@ class RoleScreen extends StatelessWidget {
                                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0F2A44)),
                               ),
                               const SizedBox(height: 2),
-                              // FIXED - Ikkada p.t() vadali - Direct desc vadakudadhu
                               Text(
                                 p.t(r['desc_key'] as String),
                                 style: const TextStyle(fontSize: 13, color: Colors.black54),
@@ -98,6 +105,8 @@ class RoleScreen extends StatelessWidget {
 
             const Spacer(),
 
+            // Pending banner - Server profile nundi matrame - Supabase getMe nundi vachina isApproved
+            // Frontend lo local ga force cheyyam - AuthProvider lo getMe nundi fresh profile vasthadhi
             if (p.profile?.requestedRole != 'patient' && !(p.profile?.isApproved ?? true))
               Container(
                 width: double.infinity,
