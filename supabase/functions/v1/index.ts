@@ -6,6 +6,7 @@ Deno.serve(createHandler({
   anonKey: Deno.env.get("SUPABASE_ANON_KEY"),
   serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
   allowedOrigins: Deno.env.get("KAN7_ALLOWED_ORIGINS"),
+  corsMode: Deno.env.get("KAN7_CORS_MODE"),
 }, fetch, (bytes) => {
   const image = PhotonImage.new_from_byteslice(bytes);
   try {

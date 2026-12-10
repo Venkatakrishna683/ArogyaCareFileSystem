@@ -2,6 +2,7 @@
 // node --test tests/prescription-api.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import { pngAtSize } from "./prescription-image-fixture.mjs";
 import { createHandler } from "../supabase/functions/v1/handler.ts";
 import { maxImageBytes, validateImage } from "../supabase/functions/v1/image-validation.ts";
 
@@ -17,13 +18,14 @@ const draft = {
   status: "draft",
 };
 
-function fakeService(replies = [], decode, allowedOrigins) {
+function fakeService(replies = [], decode, allowedOrigins, corsMode) {
   const calls = [];
   const handler = createHandler({
     url: "https://fixture.invalid",
     anonKey: "synthetic-public-key",
     serviceKey: "synthetic-server-key",
     allowedOrigins,
+    corsMode,
   }, async (url, options) => {
     calls.push({ path: new URL(url).pathname, url, ...options });
     assert.ok(replies.length, "Unexpected upstream call");
@@ -67,8 +69,90 @@ test("allows configured browser preflight without relaxing authorization", async
   assert.equal(unauthorized.headers.get("Access-Control-Allow-Origin"), origin);
   assert.equal(calls.length, 0);
 });
+
+test("rejects unsafe production CORS config and blocks denied requests before upstream work", async () => {
+  for (const origin of ["", "*", "null", "https://*.example.test", "https://a.example.test,",
+    "https://localhost:4173", "http://127.0.0.2:4173", "https://[::1]", "https://[::ffff:7f00:1]",
+    "https://0.0.0.0", "https://[::]", "http://remote.example.test", "https://a.example.test/path"]) {
+    assert.throws(() => fakeService([], undefined, origin), /KAN7_ALLOWED_ORIGINS/);
+  }
+  assert.throws(() => fakeService([], undefined, undefined, "typo"), /KAN7_CORS_MODE/);
+  const dev = "http://127.0.0.1:4173";
+  const { handler, calls } = fakeService([], undefined, dev, "development");
+  for (const origin of ["", "null", "https://unlisted.example.test"]) {
+    const denied = await handler(new Request("https://fixture.invalid" + createPath, {
+      method: "POST", headers: { Origin: origin, Authorization: "Bearer " + token },
+    }));
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("Access-Control-Allow-Origin"), null);
+  }
+  const allowed = await handler(new Request("https://fixture.invalid" + createPath, {
+    method: "POST", headers: { Origin: dev },
+  }));
+  assert.equal(allowed.status, 401);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), dev);
+  assert.equal(calls.length, 0);
+});
 const readPath = "/v1/drafts/" + draftId;
 const confirmPath = readPath + "/confirm";
+
+test("staging and confirmation enforce exact byte boundaries and pass Storage proof", async () => {
+  for (const size of [5242879, 5242880, 5242881]) {
+    const bytes = pngAtSize(png, size);
+    for (const confirm of [false, true]) {
+      const paths = [];
+      const oversized = size > 5242880;
+      const handler = createHandler({
+        url: "https://fixture.invalid", anonKey: "test", serviceKey: "test",
+      }, async (url, options) => {
+        const path = new URL(url).pathname;
+        paths.push(path);
+        if (path === "/auth/v1/user") return Response.json(user);
+        if (path === "/rest/v1/prescription_drafts") {
+          return Response.json([{ ...draft, version: 1, reviewed_version: 1 }]);
+        }
+        if (confirm && path.startsWith("/storage/v1/object/authenticated/")) {
+          return new Response(bytes, { headers: { "Content-Type": "image/png", ETag: '"fixture"' } });
+        }
+        assert(!oversized, "Oversized image reached a write");
+        if (confirm) {
+          assert.equal(path, "/rest/v1/rpc/prescription_write_v3");
+          assert.deepEqual(JSON.parse(options.body).p_payload.image_proof,
+            { etag: '"fixture"', size, mime: "image/png" });
+        } else {
+          assert.equal(options.body.length, size);
+          assert.equal(options.headers["x-upsert"], "false");
+        }
+        return Response.json({});
+      }, () => ({ width: 1, height: 1 }));
+      const response = await handler(confirm
+        ? request(confirmPath, "POST", { body: { version: 1 }, key: "test" })
+        : new Request("https://fixture.invalid" + readPath + "/image", {
+          method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "image/png" },
+          body: bytes,
+        }));
+      assert.equal(response.status, confirm ? oversized ? 422 : 200 : oversized ? 413 : 201);
+      assert.equal(paths.length, confirm ? oversized ? 3 : 4 : oversized ? 2 : 3);
+    }
+  }
+});
+
+test("confirmation rejects a complete image response missing a strong ETag", async () => {
+  for (const etag of [null, 'W/"fixture"']) {
+    let calls = 0;
+    const handler = createHandler({
+      url: "https://fixture.invalid", anonKey: "test", serviceKey: "test",
+    }, async () => {
+      calls++;
+      if (calls === 1) return Response.json(user);
+      if (calls === 2) return Response.json([{ ...draft, version: 1, reviewed_version: 1 }]);
+      assert.equal(calls, 3);
+      return new Response(png, { headers: { "Content-Type": "image/png", ...(etag ? { ETag: etag } : {}) } });
+    }, () => ({ width: 1, height: 1 }));
+    assert.equal((await handler(request(confirmPath, "POST", { body: { version: 1 }, key: "test" }))).status, 409);
+    assert.equal(calls, 3);
+  }
+});
 
 test("requires a bearer token before calling Supabase", async () => {
   const { handler, calls } = fakeService();
@@ -91,6 +175,14 @@ test("rejects draft creation for another patient before writing", async () => {
   assert.equal(calls.length, 1);
 });
 
+test("a mixed-patient draft cannot trigger a confirmation download", async () => {
+  const { handler, calls } = fakeService([
+    [user, 200], [[{ ...draft, patient_id: otherUserId, version: 1, reviewed_version: 1 }], 200],
+  ], () => { assert.fail("Image decoding was reached"); });
+  assert.equal((await handler(request(confirmPath, "POST", { body: { version: 1 }, key: "denied" }))).status, 404);
+  assert.equal(calls.length, 2);
+});
+
 test("creates a draft and returns the private bucket and reserved object path", async () => {
   const { handler, calls } = fakeService([[user, 200], [[draft], 201]]);
   const result = await handler(request("/functions/v1" + createPath, "POST", {
@@ -105,7 +197,8 @@ test("creates a draft and returns the private bucket and reserved object path", 
 });
 
 test("reads with the caller's token and maps an invisible draft to 404", async () => {
-  for (const [rows, status] of [[[draft], 200], [[], 404]]) {
+  for (const [rows, status] of [[[draft], 200], [[], 404],
+    [[{ ...draft, patient_id: otherUserId }], 404], [[{ ...draft, uploader_id: otherUserId }], 404]]) {
     const { handler, calls } = fakeService([[user, 200], [rows, 200]]);
     const result = await handler(request(readPath, "GET"));
     assert.equal(result.status, status);

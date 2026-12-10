@@ -3,7 +3,7 @@
   "info": {
     "title": "KAN-7 Prescription API",
     "version": "3.0.0",
-    "description": "Self-upload API. Dates, identifiers and clinical fields in examples are synthetic. Browser clients require an exact origin configured in KAN7_ALLOWED_ORIGINS. OPTIONS preflight is unauthenticated. All business operations still require the public project API key and a Supabase user access token. Gateway-generated errors may have different CORS headers."
+    "description": "Self-upload API. Dates, identifiers and clinical fields in examples are synthetic. Browser clients require an exact origin in KAN7_ALLOWED_ORIGINS. KAN7_CORS_MODE defaults to production, which disallows loopback. Configured loopback is development-only. Disallowed Origin-bearing requests receive 403 before business processing. OPTIONS preflight is unauthenticated. All business operations require the public project API key and a Supabase user access token. Gateway-generated errors may have different CORS headers."
   },
   "servers": [
     {
@@ -116,7 +116,7 @@
             }
           },
           "403": {
-            "description": "Self uploads only",
+            "description": "Self uploads only or disallowed request origin",
             "content": {
               "application/json": {
                 "schema": {
@@ -393,6 +393,9 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/OriginDenied"
+          },
           "404": {
             "description": "Draft not found in caller scope",
             "content": {
@@ -564,7 +567,7 @@
         },
         "requestBody": {
           "required": true,
-          "description": "Raw bytes, max 5 MiB, 4096 pixels per axis and 8 megapixels. Static WebP only.",
+          "description": "Raw bytes, maximum 5242880 bytes (5 MiB), 4096 pixels per axis and 8 megapixels. Static WebP only.",
           "content": {
             "image/png": {
               "schema": {
@@ -760,6 +763,9 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/OriginDenied"
+          },
           "404": {
             "description": "Draft not found in caller scope",
             "content": {
@@ -947,6 +953,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/OriginDenied"
           },
           "404": {
             "description": "Draft not found in caller scope",
@@ -1291,6 +1300,9 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/OriginDenied"
+          },
           "404": {
             "description": "Draft not found in caller scope",
             "content": {
@@ -1604,6 +1616,9 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/OriginDenied"
+          },
           "404": {
             "description": "Draft not found in caller scope",
             "content": {
@@ -1668,7 +1683,7 @@
             }
           },
           "422": {
-            "description": "Invalid or unsupported prescription image",
+            "description": "Invalid, unsupported or oversized stored prescription image",
             "content": {
               "application/json": {
                 "schema": {
@@ -1774,7 +1789,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Confirms the current reviewed version and checks the identity of the validated stored image. Staging, Storage, and new confirmations enforce the same 5242880-byte maximum. An authorized same-key retry returns the original successful response."
       },
       "options": {
         "summary": "Check browser CORS access for this route",
@@ -2154,6 +2170,21 @@
           "image_size_bytes",
           "medicines"
         ]
+      }
+    },
+    "responses": {
+      "OriginDenied": {
+        "description": "Request origin is not allowed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "CORS origin denied"
+            }
+          }
+        }
       }
     }
   }

@@ -67,6 +67,7 @@ declare
   fixture kan7_ac7_fixture.grants%rowtype;
   outcome text;
   saved jsonb;
+  image_proof jsonb;
 begin
   if p_operation not in ('confirm','revoke') or p_hold_seconds not between 0 and 15 then
     raise exception 'Invalid fixture operation';
@@ -80,8 +81,12 @@ begin
   elsif not fixture.active then
     outcome:='denied';
   else
-    saved:=public.confirm_prescription_request_v3(fixture.actor,
-      jsonb_build_object('draft_id',p_draft,'version',fixture.version));
+    -- Synthetic fixture only. The real route obtains proof by validating downloaded bytes.
+    select jsonb_build_object('etag', metadata->>'eTag', 'size', (metadata->>'size')::integer,
+      'mime', metadata->>'mimetype') into strict image_proof
+      from storage.objects where bucket_id = 'prescription-images-v1' and name = fixture.image_path;
+    saved:=public.prescription_write_v3(fixture.actor, 'confirm', 'fixture:' || p_draft::text,
+      jsonb_build_object('draft_id',p_draft,'version',fixture.version,'image_proof',image_proof));
     outcome:='confirmed';
   end if;
   return jsonb_build_object('backend_pid',pg_backend_pid(),'requested_at',requested_at,

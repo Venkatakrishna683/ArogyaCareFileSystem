@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pngAtSize } from './prescription-image-fixture.mjs';
 
 // A synthetic 1×1 PNG. Keep the same bytes for upload, download and preview.
 const image = Buffer.from(
@@ -43,6 +44,7 @@ const details = {
 const oversizedOnly = process.argv.includes('--oversized-only');
 const platformOnly = process.argv.includes('--platform-fixtures-only');
 const raceFixtures = process.argv.includes('--race-fixtures');
+const phase1 = process.argv.includes('--phase1');
 const results = [];
 const requests = [];
 const responseDetails = new WeakMap();
@@ -58,7 +60,7 @@ async function step(label, action) {
   return result;
 }
 
-async function request(path, { method = 'GET', token, body, mime, key, fixture, origin, preflight } = {}) {
+async function request(path, { method = 'GET', token, body, mime, key, fixture, origin, preflight, upsert = false } = {}) {
   const headers = preflight ? {
     'Access-Control-Request-Method': preflight,
     'Access-Control-Request-Headers': 'authorization, apikey, content-type',
@@ -68,7 +70,7 @@ async function request(path, { method = 'GET', token, body, mime, key, fixture, 
   if (key) headers['Idempotency-Key'] = key;
   if (mime) {
     headers['Content-Type'] = mime;
-    headers['x-upsert'] = 'false';
+    headers['x-upsert'] = String(upsert);
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
@@ -85,7 +87,7 @@ async function request(path, { method = 'GET', token, body, mime, key, fixture, 
   try {
     response = await fetch(base + path, {
       method, headers, body: mime ? body : JSON.stringify(body),
-      redirect: 'error', signal: AbortSignal.timeout(mime && body.length > 5 * 1024 * 1024 ? 75000 : 10000),
+      redirect: 'error', signal: AbortSignal.timeout(mime && body.length >= 5242879 ? 75000 : 10000),
     });
   } catch (error) {
     const reason = error.name === "TimeoutError" ? "TimeoutError" : error.cause?.code;
@@ -155,7 +157,7 @@ async function signIn(label) {
   assert.equal(session.user.email.toLowerCase(), credentials.email.toLowerCase());
   assert.equal(session.user.role, 'authenticated');
   assert.ok(session.user.id && session.access_token);
-  return { id: session.user.id, token: session.access_token };
+  return { id: session.user.id, token: session.access_token, refresh: session.refresh_token };
 }
 
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
@@ -529,6 +531,91 @@ try {
       expectStatus(await request(downloadPath, other), [400, 401, 403, 404]);
       expectStatus(await request(`/storage/v1/object/public/${objectPath}`), [400, 401, 403, 404]);
     });
+    if (phase1) {
+      await step('Exercise direct Storage and HTTP confirmation at the three size boundaries', async () => {
+        for (const size of [5242879, 5242880, 5242881]) {
+          const candidate = await create(runId + '-boundary-' + size);
+          const path = edge + '/drafts/' + candidate.id;
+          const object = '/storage/v1/object/' + bucket + '/' + candidate.image_path;
+          const staged = await request(object, {
+            method: 'POST', token: owner.token, mime: 'image/png', body: pngAtSize(image, size),
+            fixture: size + ' bytes',
+          });
+          expectStatus(staged, size > 5242880 ? [400, 413] : [200, 201]);
+          await json(path + '/review', { method: 'POST', token: owner.token, body: { version: candidate.version } });
+          const result = await request(path + '/confirm', {
+            ...confirmOptions(candidate.version), key: runId + '-confirm-boundary-' + size,
+          });
+          expectStatus(result, size > 5242880 ? [409] : [200]);
+          if (size > 5242880) {
+            assert.equal((await json(path, owner)).status, 'draft');
+            assert.deepEqual(await json('/rest/v1/prescriptions?draft_id=eq.' + candidate.id, owner), []);
+          } else {
+            assert.equal((await result.json()).image_size_bytes, size);
+          }
+        }
+      });
+      await step('Deny direct confirmation and preserve the confirmed image after stale writes', async () => {
+        expectStatus(await request('/rest/v1/rpc/prescription_write_v3', {
+          method: 'POST', token: owner.token, body: {
+            p_actor_id: owner.id, p_operation: 'confirm', p_request_key: runId + '-bypass',
+            p_payload: { draft_id: draft.id, version: draft.version },
+          },
+        }), [401, 403, 404]);
+        for (const method of ['POST', 'PUT']) {
+          expectStatus(await request('/storage/v1/object/' + objectPath, {
+            method, token: owner.token, body: pngAtSize(image, 256), mime: 'image/png', upsert: true,
+          }), [400, 401, 403, 404, 409]);
+        }
+        const intact = await request(downloadPath, owner);
+        expectStatus(intact, [200]);
+        assert.deepEqual(Buffer.from(await intact.arrayBuffer()), image);
+      });
+      await step('Use a genuine refreshed session and retain cross-patient denial', async () => {
+        const refresh = (token) => json('/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST', body: { refresh_token: token },
+        });
+        let refreshed = await refresh(other.refresh);
+        assert.equal(refreshed.user.id, other.id);
+        assert(refreshed.access_token && refreshed.refresh_token);
+        const ownDraft = await json(edge + '/patients/' + other.id + '/drafts', {
+          method: 'POST', token: refreshed.access_token, key: runId + '-refreshed',
+        }, [201]);
+        expectStatus(await request(draftPath, { token: refreshed.access_token }), [404]);
+
+        const claims = JSON.parse(Buffer.from(refreshed.access_token.split('.')[1], 'base64url'));
+        const remaining = claims.exp * 1000 - Date.now();
+        const ownPath = edge + '/drafts/' + ownDraft.id;
+        if (remaining <= 30000) {
+          await delay(Math.max(0, claims.exp * 1000 - Date.now()) + 1100);
+          expectStatus(await request(ownPath, { token: refreshed.access_token }), [401, 403]);
+          refreshed = await refresh(refreshed.refresh_token);
+          expectStatus(await request(ownPath, { token: refreshed.access_token }), [200]);
+        } else {
+          const expired = process.env.KAN7_TEST_EXPIRED_ACCESS_TOKEN;
+          if (expired) {
+            const expiredClaims = JSON.parse(Buffer.from(expired.split('.')[1], 'base64url'));
+            assert.equal(expiredClaims.sub, other.id);
+            assert.equal(expiredClaims.iss, claims.iss);
+            assert(expiredClaims.exp * 1000 < Date.now());
+            expectStatus(await request(ownPath, { token: expired }), [401, 403]);
+          } else {
+            results.push(['Genuine expired access token', 'SKIP · Test JWT lifetime exceeds 30 seconds and no expired token was supplied']);
+          }
+        }
+        expectStatus(await request('/auth/v1/logout?scope=local', {
+          method: 'POST', token: refreshed.access_token,
+        }), [204]);
+        expectStatus(await request('/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST', body: { refresh_token: refreshed.refresh_token },
+        }), [400, 401, 403]);
+        const afterLogout = await request(ownPath, { token: refreshed.access_token });
+        expectStatus(afterLogout, [200, 401, 403]);
+        results.push(['Issued JWT immediately after local sign-out', 'OBSERVED HTTP ' + afterLogout.status]);
+        console.log('JWT used after local sign-out returned HTTP ' + afterLogout.status +
+          ' for self-access. Refresh of the revoked session was denied.');
+      });
+    }
   }
   }
 } catch (error) {

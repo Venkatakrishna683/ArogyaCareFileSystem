@@ -1,7 +1,7 @@
 const bucket = "prescription-images-v1";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Config = { url?: string; anonKey?: string; serviceKey?: string; allowedOrigins?: string };
+type Config = { url?: string; anonKey?: string; serviceKey?: string; allowedOrigins?: string; corsMode?: string };
 
 const corsHeaders = "authorization, apikey, content-type, idempotency-key";
 
@@ -99,18 +99,30 @@ function draftDetails(body: Record<string, unknown>) {
 }
 
 export function createHandler(config: Config, http: typeof fetch = fetch, decode?: DecodeImage) {
-  const allowedOrigins = new Set((config.allowedOrigins ?? "").split(",").map((value) => value.trim())
-    .filter((value) => {
-      if (!URL.canParse(value)) return false;
-      const origin = new URL(value);
-      return origin.origin === value && (origin.protocol === "https:" ||
-        (origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)));
-    }));
+  const mode = config.corsMode ?? "production";
+  if (mode !== "production" && mode !== "development") throw new Error("Invalid KAN7_CORS_MODE");
+  const allowedOrigins = new Set((config.allowedOrigins?.split(",") ?? []).map((entry) => {
+    const value = entry.trim();
+    if (!URL.canParse(value)) throw new Error("Invalid KAN7_ALLOWED_ORIGINS entry");
+    const origin = new URL(value);
+    const host = origin.hostname.replace(/\.$/, "");
+    const loopback = host === "localhost" || host.endsWith(".localhost") ||
+      /^127\.\d+\.\d+\.\d+$/.test(host) || host === "[::1]" || host.startsWith("[::ffff:7f");
+    const allowedScheme = origin.protocol === "https:" ||
+      (mode === "development" && loopback && origin.protocol === "http:");
+    if (origin.origin !== value || host.includes("*") || host === "0.0.0.0" || host === "[::]" || !allowedScheme ||
+        (mode === "production" && loopback)) {
+      throw new Error("Invalid KAN7_ALLOWED_ORIGINS entry");
+    }
+    return value;
+  }));
   return async (request: Request): Promise<Response> => {
     const origin = request.headers.get("Origin");
     const allowedOrigin = origin && allowedOrigins.has(origin) ? origin : null;
     const preflight = request.method === "OPTIONS";
-    const response = await handle(request, allowedOrigin);
+    const response = origin !== null && !allowedOrigin
+      ? json({ error: "CORS origin denied" }, 403)
+      : await handle(request, allowedOrigin);
     response.headers.append("Vary", preflight
       ? "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
       : "Origin");
@@ -209,16 +221,6 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
         return json({ ...saved, image_bucket: bucket }, 201);
       }
 
-      if (request.method === "GET") {
-        const result = await http(rest + "/prescription_drafts?id=eq." + id, {
-          headers: userHeaders,
-        });
-        if (!result.ok) throw new RequestError(502, "Draft retrieval failed");
-        const [saved] = await result.json();
-        if (!saved) throw new RequestError(404, "Draft not found");
-        return json({ ...saved, image_bucket: bucket });
-      }
-
       const actorDraft = async () => {
         const response = await http(rest + "/prescription_drafts?id=eq." + id, { headers: userHeaders });
         if (!response.ok) throw new RequestError(502, "Draft retrieval failed");
@@ -228,6 +230,7 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
         }
         return saved;
       };
+      if (request.method === "GET") return json({ ...await actorDraft(), image_bucket: bucket });
       const storagePath = "/storage/v1/object/";
       const objectPath = bucket + "/" + actor + "/" + id;
       const download = () => http(base + storagePath + "authenticated/" + objectPath, {
@@ -290,18 +293,24 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
       if (requestKey === null) throw new RequestError(400, "Idempotency-Key is required for confirmation");
       if (!decode) throw new RequestError(503, "Image validation unavailable");
       const saved = await actorDraft();
+      let imageProof;
       if (saved.status !== "confirmed") {
         if (saved.version !== version || saved.reviewed_version !== version) {
           throw new RequestError(409, "Review the current draft version before confirming");
         }
         const image = await download();
-          if ([400, 403, 404].includes(image.status)) {
-            throw new RequestError(409, "Upload a valid image before confirming");
-          }
-          if (!image.ok) throw new RequestError(502, "Image retrieval failed");
-          await validateImage(image, decode);
+        if ([400, 403, 404].includes(image.status)) {
+          throw new RequestError(409, "Upload a valid image before confirming");
+        }
+        if (!image.ok) throw new RequestError(502, "Image retrieval failed");
+        const media = await validateImage(image, decode);
+        const etag = image.headers.get("ETag");
+        if (image.status !== 200 || !etag || !/^"[^"]+"$/.test(etag)) {
+          throw new RequestError(409, "Upload a valid image before confirming");
+        }
+        imageProof = { etag, size: media.bytes.length, mime: media.mime };
       }
-      const result = await keyedWrite("confirm", { draft_id: id, version });
+      const result = await keyedWrite("confirm", { draft_id: id, version, image_proof: imageProof });
       if (result.status === 404 || result.status === 409) {
         const error = await result.json();
         if (error.code === "PT404") throw new RequestError(404, "Draft not found");

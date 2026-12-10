@@ -62,7 +62,7 @@ See the [acceptance report](acceptance-report.md) for current evidence and [auth
 
 ## Browser configuration and fresh verification
 
-Set the Edge Function environment variable `KAN7_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins. HTTP loopback origins are supported for development. Configure no path, trailing slash, or wildcard. Preflight checks the route method and required headers and returns 204 without a bearer. Application requests retain Auth validation. Function-generated errors include CORS headers for allowed origins. The isolated version 5 gateway returned 204 for the loopback origin, 403 for a denied origin, and 401 for a tokenless PUT. Gateway-generated responses can have different CORS headers. The Postman scripts and OpenAPI assets were structurally checked. The AC7 fixture passed for synthetic prescription and medicine reads, and its temporary policy was rolled back. See the [Postman testing guide](postman-guide.md).
+Set `KAN7_CORS_MODE=production` in production, or omit it to use the production default. Set `KAN7_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins. Use `KAN7_CORS_MODE=development` explicitly for local and isolated browser runs that allow a configured loopback origin. Leave the allowlist unset for an originless-only API. Empty entries, wildcard, `null`, non-origin URLs and production loopback fail configuration. A disallowed Origin-bearing request returns 403 before Auth, Storage or database calls. Preflight validates route methods and headers and returns 204 without a bearer. Business operations still require Auth. Gateway-generated responses can have different CORS headers.
 
 The authenticated isolated run completed 23 of 24 checks on 8 December 2026. The 5,242,881-byte PUT timed out after 75,016 ms and the client did not observe body-send completion. The isolated function and gateway logs had no matching PUT or oversized-rejection marker for that draft. The database showed the draft still open with no stored object or confirmed prescription. Server receipt and HTTP 413 remain unverified for this attempt. The targeted runner now verifies Storage, prescription rows and draft status even when the upload fails.
 
@@ -81,3 +81,28 @@ M1-01/M1-02 must supply the actual Flutter OTP-to-Supabase session handoff. Full
 The latest authentication refs introduce no Git conflicts with PR #7. Successful Flutter OTP on the available source still issues no Supabase Auth session, bearer or authenticated UUID. The genuine-token contract remains unchanged. See the [auth handoff](auth-integration-proposal.md) and [AC7/AC8 evidence](acceptance-report.md).
 
 The three platform-contract fixtures passed the isolated lifecycle. AC7 remains open because the existing production confirmation path has no grant lock or check, and the live authenticated Storage URL returned 200 after fixture revocation. See the [targeted acceptance evidence](acceptance-report.md#ac7-and-ac8-targeted-isolated-run).
+
+## Phase 1 rollout
+
+The Phase 1 migration preserves previously applied migrations. It adds a `NOT VALID` check on new prescription writes at 5,242,880 bytes and replaces the old confirmation functions with a private implementation reached through the service-role-only keyed RPC. Draft reads and Storage insertion require the patient and uploader to match the authenticated caller. Medicine reads inherit the parent prescription's RLS via the existing `EXISTS` policy. The service-role confirmation path checks the reviewed version and compares the downloaded strong ETag, observed byte count and detected MIME against locked Storage metadata. The Storage trigger serializes mutations with confirmation and rejects updates, deletes, moves and reinserts involving confirmed images. Cleanup of confirmed images requires a separately approved data lifecycle procedure.
+
+For both a fresh database and an upgrade, provision the bucket, migration and Edge code together before admitting writes. The older Edge handler omits the image proof for new confirmations. During the cutover, keep confirmation traffic closed until the forward migration and candidate Edge function are both active. The bucket setting is managed through Storage rather than by changing the historical migration.
+
+1. Inventory existing rows and objects in a read-only transaction.
+
+   ```sql
+   begin read only;
+   select count(*) as oversized_prescriptions from public.prescriptions
+     where image_size_bytes > 5242880;
+   select count(*) filter (where case when (metadata->>'size') ~ '^[0-9]{1,20}$'
+     then (metadata->>'size')::numeric > 5242880 else false end) as oversized_objects,
+     count(*) filter (where coalesce(metadata->>'size', '') !~ '^[0-9]{1,20}$') as unknown_sizes
+   from storage.objects where bucket_id = 'prescription-images-v1';
+   commit;
+   ```
+
+2. Run `node tests/configure-prescription-bucket.mjs` to verify private status, MIME allowlist and the exact byte cap on the local stack. Add `--isolated-kan7` for the authorized isolated project. The runner reads the service-role key from `KAN7_LOCAL_SERVICE_ROLE_KEY` or `KAN7_ISOLATED_SERVICE_ROLE_KEY`, respectively. With separate approval for hosted changes, add `--apply`. The runner updates only when the settings differ and reads them back. Verify that the project-wide Storage limit permits 5,242,880 bytes.
+3. Apply the forward migration, then deploy the matching Edge candidate with the intended CORS mode. Hosted migration, bucket configuration and deployment each require approval. Once legacy oversize counts are confirmed clear, validate the new check with `ALTER TABLE public.prescriptions VALIDATE CONSTRAINT prescription_image_size_5_mib` through the approved migration procedure. If legacy data exists, leave it intact and obtain an explicit disposition before remediation or validation.
+4. Run the Phase 1 integration checks in the [test guide](../../tests/prescription-integration.md) and verify current ETag behavior, the exact bucket limit, end-to-end image immutability and idempotent retries before opening writes.
+
+Phase 1 does not close AC7. Supabase bearer revocation, patient-grant revocation, and previously issued or cached image access have distinct lifecycles. The self-only path never consumes an M1-09 grant.

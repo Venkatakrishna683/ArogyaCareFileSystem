@@ -75,6 +75,14 @@ The 5 MiB acceptance limit is unchanged. For an incoming request with a declared
 
 The HTML report lists each request's sanitized route, fixture label, HTTP status or transport failure, and allowlisted error detail. It omits request credentials, tokens, raw error bodies, and account IDs. The live suite exercises valid PNG, JPEG, and WebP staging, confirmation, and private download. Run mocked regression tests with `node --test tests/prescription-api.test.mjs`.
 
+## Phase 1 verification
+
+Use Node 24 or later. To exercise the SQL on embedded PostgreSQL, install `@electric-sql/pglite` into a temporary directory, set `KAN7_SQL_TEST_MODULES` to that directory, and run `node --test tests/prescription-api.test.mjs tests/prescription-sql.test.mjs`. The database tests replay the migration chain on a clean schema and on an upgrade with synthetic oversized legacy data. The Storage and Auth schemas in this test are fixtures. The test checks database policy, metadata locking and RPC behavior. Real Supabase Storage, the gateway, and the auth provider require the HTTP harness.
+
+Use `node tests/prescription-integration.mjs --phase1` after local migration, bucket configuration, and function setup. The same test takes `--isolated-kan7` only after the matching candidate and bucket configuration are approved and applied. It tests direct upload boundaries at 5242879, 5242880 and 5242881 bytes, attempts direct RPC confirmation and stale upserts, and compares the downloaded confirmed bytes. It also refreshes a synthetic second patient's session, checks cross-patient denial, signs out only that test session, verifies refresh revocation, and records the actual response to the issued access JWT after sign-out. Supabase can continue accepting an issued access token until expiry. Use a short test JWT lifetime or provide a genuine already-expired second-patient token in `KAN7_TEST_EXPIRED_ACCESS_TOKEN` for the expiry check. Keep credentials and tokens in the process environment.
+
+The race fixture remains synthetic. It supplies the Storage metadata matching its prepared image to the new RPC. Passing that fixture does not establish production-path grant revocation.
+
 References: [Supabase Edge Function limits](https://supabase.com/docs/guides/functions/limits), [Edge Runtime unread-body issue](https://github.com/supabase/supabase/issues/39287), and [Supabase changelog](https://supabase.com/changelog).
 
 Run `tests/run-prescription-integration.ps1 -OversizedOnly` to use just the confirmed owner account for a standalone oversized probe. The standard launcher runs the same isolated probe before the rest of the V3 suite. Both modes use the feature worktree as the terminal and Node working directory. The report includes the oversized fixture's exact byte count, client-side body-send milestone, and elapsed time. The body-send milestone reflects the client transport and does not by itself prove that the gateway received the full request.
