@@ -73,7 +73,7 @@ Ramesh moved AC7 to [M1-09 / KAN-13](https://arogyafilesystem.atlassian.net/brow
 
 The isolated CORS preflight returned 204 for `http://127.0.0.1:4173` with its exact allow-origin header. The localhost alias, a different port, the opaque `null` origin, and an unapproved HTTPS origin returned 403 without that header. Local production-mode checks cover unsafe settings and denied requests. Actual production CORS configuration and M1-01/M1-02 session handoff remain release checks.
 
-The targeted local probe verified 5242881 bytes with HTTP chunked framing and no Content-Length. The isolated authenticated gateway result, genuine expiry and Postman Desktop Local Vault run are pending. See [targeted verification steps](postman-guide.md#targeted-pr-verification). The narrower writer identity, administrative cleanup authority, and legacy result retention require reviewer decisions.
+The targeted check using harness commit `a47aa98` passed on isolated project `amnjhasquvkascwdjkqf`. A 5,242,881-byte chunked upload without Content-Length returned HTTP 413, with no Storage object or prescription created. The same genuine bearer that previously authenticated returned HTTP 401 after natural expiry. This provides the expiry evidence that the earlier hosted suite skipped. The current Postman Desktop Local Vault run remains pending. See the [Confluence-ready evidence summary](confluence-evidence.md). The narrower writer identity, actor binding, administrative cleanup authority, and legacy result retention require reviewer decisions.
 
 ## Isolated hosted run · 10 December 2026
 
