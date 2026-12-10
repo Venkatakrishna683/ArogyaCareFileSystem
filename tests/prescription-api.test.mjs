@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pngAtSize } from "./prescription-image-fixture.mjs";
+import { dropConfirmationResponse } from "./prescription-dropped-response.mjs";
+import { evidenceError, evidenceRoute } from "./prescription-evidence.mjs";
+import { readFile } from "node:fs/promises";
 import { createHandler } from "../supabase/functions/v1/handler.ts";
 import { maxImageBytes, validateImage } from "../supabase/functions/v1/image-validation.ts";
 
@@ -93,6 +96,66 @@ test("rejects unsafe production CORS config and blocks denied requests before up
   assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), dev);
   assert.equal(calls.length, 0);
 });
+
+test("CORS requires canonical ASCII HTTP origins and rejects loopback aliases in production", async () => {
+  for (const origin of ["https://example.test.", "https://example.test:443", "https://bücher.example",
+    "https://%65xample.test", "https://%zz.example", "https://[::ffff:127.0.0.1]",
+    "https://[::ffff:7fff:ffff]", "https://127.1", "https://0x7f000001"]) {
+    assert.throws(() => fakeService([], undefined, origin), /KAN7_ALLOWED_ORIGINS/);
+  }
+  for (const [origin, corsMode] of [["https://xn--bcher-kva.example", "production"],
+    ["http://[::ffff:7f00:1]:4173", "development"]]) {
+    const { handler } = fakeService([], undefined, origin, corsMode);
+    const response = await handler(new Request("https://fixture.invalid" + createPath, {
+      method: "OPTIONS", headers: { Origin: origin, "Access-Control-Request-Method": "POST" },
+    }));
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
+  }
+});
+
+test("Postman export template contains no credentials and auth headers use Local Vault", async () => {
+  const directory = new URL("../docs/kan-7/", import.meta.url);
+  const source = await readFile(new URL("kan-7.postman_collection.json", directory), "utf8");
+  const environment = JSON.parse(await readFile(new URL("kan-7.postman_environment.json", directory), "utf8"));
+  for (const variable of environment.values) {
+    assert(!/(password|token|secret|key)/i.test(variable.key) || variable.value === "" && /^(create|confirm)_key$/.test(variable.key));
+    assert(variable.key === "base_url" || variable.value === "");
+  }
+  const requests = JSON.parse(source).item.flatMap((folder) => folder.item);
+  for (const item of requests) {
+    for (const header of item.request.header) {
+      if (header.key.toLowerCase() === "apikey") assert.equal(header.value, "{{vault:kan7-public-key}}");
+      if (header.key.toLowerCase() === "authorization" && item.name !== "Reject invalid bearer") {
+        assert.match(header.value, /^Bearer \{\{vault:kan7-(owner|other)-token\}\}$/);
+      }
+    }
+  }
+  assert.match(source, /await pm\.vault\.set\('kan7-owner-token'/);
+  assert.match(source, /await pm\.vault\.set\('kan7-other-token'/);
+});
+
+test("confirmation retry succeeds after a client socket loses the first committed response", async () => {
+  let commits = 0;
+  let outcome;
+  const confirm = () => {
+    if (!outcome) outcome = { id: ++commits };
+    return outcome;
+  };
+  await dropConfirmationResponse(() => { confirm(); });
+  assert.deepEqual(confirm(), { id: 1 });
+  assert.equal(commits, 1);
+});
+
+test("report diagnostics allowlist public errors and omit unexpected response fields", () => {
+  assert.equal(evidenceError({ code: "PT409", details: "synthetic sensitive value" }), "PT409");
+  assert.equal(evidenceError({ error: "Draft not found", access_token: "synthetic secret" }), "Draft not found");
+  assert.equal(evidenceError({ error: "private clinical note", code: "unknown" }), "");
+  assert.equal(evidenceRoute("/storage/v1/object/authenticated/sensitive-name/path?token=secret"),
+    "/storage/v1/object/authenticated/{bucket}/{object}");
+  assert.equal(evidenceRoute("/rest/v1/prescriptions?name=private"), "/rest/v1/prescriptions");
+  assert.equal(evidenceRoute("/unrecognized/private"), "{route omitted}");
+});
 const readPath = "/v1/drafts/" + draftId;
 const confirmPath = readPath + "/confirm";
 
@@ -152,6 +215,38 @@ test("confirmation rejects a complete image response missing a strong ETag", asy
     assert.equal((await handler(request(confirmPath, "POST", { body: { version: 1 }, key: "test" }))).status, 409);
     assert.equal(calls, 3);
   }
+});
+
+test("stored MIME mismatch stops confirmation before decoding or SQL", async () => {
+  let calls = 0;
+  let decoded = false;
+  const handler = createHandler({
+    url: "https://fixture.invalid", anonKey: "test", serviceKey: "test",
+  }, async () => {
+    calls++;
+    if (calls === 1) return Response.json(user);
+    if (calls === 2) return Response.json([{ ...draft, version: 1, reviewed_version: 1 }]);
+    assert.equal(calls, 3);
+    return new Response(png, { headers: { "Content-Type": "image/jpeg", ETag: '"fixture"' } });
+  }, () => { decoded = true; return { width: 1, height: 1 }; });
+  assert.equal((await handler(request(confirmPath, "POST", { body: { version: 1 }, key: "test" }))).status, 422);
+  assert.equal(calls, 3);
+  assert.equal(decoded, false);
+});
+
+test("stream byte accounting rejects an understated length beyond the cap", async () => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(maxImageBytes));
+      controller.enqueue(Uint8Array.of(0));
+    },
+    cancel() { cancelled = true; },
+  });
+  const response = new Response(body, { headers: { "Content-Type": "image/png", "Content-Length": "1" } });
+  await assert.rejects(validateImage(response, () => assert.fail("Oversized image must never decode")),
+    /exceeds 5 MiB/);
+  assert.equal(cancelled, true);
 });
 
 test("requires a bearer token before calling Supabase", async () => {

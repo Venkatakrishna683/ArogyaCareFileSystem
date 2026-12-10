@@ -80,7 +80,7 @@ M1-01/M1-02 must supply the actual Flutter OTP-to-Supabase session handoff. Full
 
 The latest authentication refs introduce no Git conflicts with PR #7. Successful Flutter OTP on the available source still issues no Supabase Auth session, bearer or authenticated UUID. The genuine-token contract remains unchanged. See the [auth handoff](auth-integration-proposal.md) and [AC7/AC8 evidence](acceptance-report.md).
 
-The three platform-contract fixtures passed the isolated lifecycle. AC7 remains open because the existing production confirmation path has no grant lock or check, and the live authenticated Storage URL returned 200 after fixture revocation. See the [targeted acceptance evidence](acceptance-report.md#ac7-and-ac8-targeted-isolated-run).
+The three platform-contract fixtures passed the isolated lifecycle. In the historical AC7 fixture, the private image URL still returned 200 after revocation. This evidence was handed off to M1-09 with the relocated criterion. See the [targeted acceptance evidence](acceptance-report.md#ac7-and-ac8-targeted-isolated-run).
 
 ## Phase 1 rollout
 
@@ -105,4 +105,12 @@ For both a fresh database and an upgrade, provision the bucket, migration and Ed
 3. Apply the forward migration, then deploy the matching Edge candidate with the intended CORS mode. Hosted migration, bucket configuration and deployment each require approval. Once legacy oversize counts are confirmed clear, validate the new check with `ALTER TABLE public.prescriptions VALIDATE CONSTRAINT prescription_image_size_5_mib` through the approved migration procedure. If legacy data exists, leave it intact and obtain an explicit disposition before remediation or validation.
 4. Run the Phase 1 integration checks in the [test guide](../../tests/prescription-integration.md) and verify current ETag behavior, the exact bucket limit, end-to-end image immutability and idempotent retries before opening writes.
 
-Phase 1 does not close AC7. Supabase bearer revocation, patient-grant revocation, and previously issued or cached image access have distinct lifecycles. The self-only path never consumes an M1-09 grant.
+AC7 moved to M1-09 / KAN-13. The KAN-7 path remains self-only. Keep delegated uploads and grant-based confirmation or image access disabled until the M1-09 contract is implemented and verified.
+
+## Review follow-up
+
+- Staging and confirmation detect the image format from its signature, require the declared type to match, and validate and decode the detected format. The Edge reader bounds accumulated bytes and enforces a read deadline even with absent or misleading length. The near-limit discard remains separately bounded. Gateway buffering and direct Storage limits require an isolated hosted run.
+- Only create and confirm support idempotency keys. After an uncertain PATCH or review response, read the draft. If the requested state is present, continue. If the old version remains current, retry with that version. If the draft changed, reconcile the edit or review against the current version. Stale requests return 409.
+- The follow-up migration adds indexes on draft and prescription patient/uploader foreign keys. It validates the cap when no existing oversized row is found. If legacy rows remain, the check continues to enforce new writes. Review their disposition and run `VALIDATE CONSTRAINT prescription_image_size_5_mib` after approved remediation.
+- New confirmation outcomes retain a scoped reference and their validated proof instead of duplicating the clinical response. A supplied mismatched proof conflicts, while an ordinary proof-free replay reads the self-owned prescription and medicine rows. Historical cached responses stay available for compatibility. Confirmed records are stable in the current lifecycle. Agree on replay lifetime and behavior before a later module adds edits or purges.
+- The current Edge service role remains the trusted writer. The keyed entry point rejects missing actors and unexpected payloads and checks self-ownership. A dedicated database write identity and a retention or incident-recovery exception to confirmed-image immutability require reviewer agreement. The mutation guard stays in place.

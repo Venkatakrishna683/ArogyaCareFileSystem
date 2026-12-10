@@ -98,27 +98,34 @@ function draftDetails(body: Record<string, unknown>) {
   };
 }
 
+function corsOrigin(value: string, development: boolean): string | null {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  const host = url.hostname;
+  // Require the browser's canonical serialization, including ASCII IDNs and
+  // omitted default ports. Reject DNS aliases with a trailing dot.
+  if (url.origin !== value || host.endsWith(".") || host.includes("*") ||
+      host === "0.0.0.0" || host === "[::]") return null;
+  const loopback = host === "localhost" || host.endsWith(".localhost") ||
+    /^127\.\d+\.\d+\.\d+$/.test(host) || host === "[::1]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host);
+  if (loopback && !development) return null;
+  return url.protocol === "https:" || development && loopback && url.protocol === "http:"
+    ? value : null;
+}
+
 export function createHandler(config: Config, http: typeof fetch = fetch, decode?: DecodeImage) {
   const mode = config.corsMode ?? "production";
   if (mode !== "production" && mode !== "development") throw new Error("Invalid KAN7_CORS_MODE");
+  const development = mode === "development";
   const allowedOrigins = new Set((config.allowedOrigins?.split(",") ?? []).map((entry) => {
-    const value = entry.trim();
-    if (!URL.canParse(value)) throw new Error("Invalid KAN7_ALLOWED_ORIGINS entry");
-    const origin = new URL(value);
-    const host = origin.hostname.replace(/\.$/, "");
-    const loopback = host === "localhost" || host.endsWith(".localhost") ||
-      /^127\.\d+\.\d+\.\d+$/.test(host) || host === "[::1]" || host.startsWith("[::ffff:7f");
-    const allowedScheme = origin.protocol === "https:" ||
-      (mode === "development" && loopback && origin.protocol === "http:");
-    if (origin.origin !== value || host.includes("*") || host === "0.0.0.0" || host === "[::]" || !allowedScheme ||
-        (mode === "production" && loopback)) {
-      throw new Error("Invalid KAN7_ALLOWED_ORIGINS entry");
-    }
+    const value = corsOrigin(entry.trim(), development);
+    if (!value) throw new Error("Invalid KAN7_ALLOWED_ORIGINS entry");
     return value;
   }));
   return async (request: Request): Promise<Response> => {
     const origin = request.headers.get("Origin");
-    const allowedOrigin = origin && allowedOrigins.has(origin) ? origin : null;
+    const allowedOrigin = origin !== null && allowedOrigins.has(origin) ? origin : null;
     const preflight = request.method === "OPTIONS";
     const response = origin !== null && !allowedOrigin
       ? json({ error: "CORS origin denied" }, 403)

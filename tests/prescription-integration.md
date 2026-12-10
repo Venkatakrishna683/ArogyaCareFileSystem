@@ -73,7 +73,7 @@ The original combined staging check hid the failing request. The instrumented ru
 
 The 5 MiB acceptance limit is unchanged. For an incoming request with a declared size just over the limit, the validator streams and discards the upload, with at most 64 KiB of discard headroom and a 10-second deadline. It neither decodes nor stores those bytes. The handler returns HTTP 413 when it detects an oversized upload, including when the actual stream crosses the limit with absent or understated Content-Length. Larger declared sizes are rejected without awaiting cancellation. A timeout or disconnect before the handler replies remains a transport failure, not evidence of a rejection.
 
-The HTML report lists each request's sanitized route, fixture label, HTTP status or transport failure, and allowlisted error detail. It omits request credentials, tokens, raw error bodies, and account IDs. The live suite exercises valid PNG, JPEG, and WebP staging, confirmation, and private download. Run mocked regression tests with `node --test tests/prescription-api.test.mjs`.
+The HTML report lists allowlisted routes, fixture labels, HTTP statuses or transport failures, and public error details. It reports asserted outcomes without including raw responses, account IDs, tokens, stored records or image bytes. The suite exercises PNG, JPEG and WebP staging, confirmation, and private download. The confirmation retry test drops the first successful upstream response at a loopback proxy, verifies that a single row committed, then retries with the same key. Run local HTTP regressions with `node --test tests/prescription-api.test.mjs`.
 
 ## Phase 1 verification
 

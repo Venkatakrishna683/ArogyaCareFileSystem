@@ -38,7 +38,7 @@ for (const upgrade of [false, true]) {
         insert into auth.users values ('${owner}'), ('${other}');
       `);
       const apply = async (name) => db.exec(await readFile(new URL(name, migrations), 'utf8'));
-      for (const migration of upgrade ? migrationFiles.slice(0, -1) : migrationFiles) await apply(migration);
+      for (const migration of upgrade ? migrationFiles.slice(0, -2) : migrationFiles) await apply(migration);
       if (upgrade) {
         await db.exec(`
           insert into public.prescription_drafts(id, patient_id, uploader_id, status, reviewed_version)
@@ -50,7 +50,7 @@ for (const upgrade of [false, true]) {
           insert into public.prescription_request_results values ('${owner}','confirm','legacy',
             jsonb_build_object('draft_id','${legacyDraft}','version',1), '{"legacy":true}');
         `);
-        await apply(migrationFiles.at(-1));
+        for (const migration of migrationFiles.slice(-2)) await apply(migration);
       }
       const rows = async (sql, params) => (await db.query(sql, params)).rows;
       const as = async (role, actor, action) => {
@@ -78,15 +78,31 @@ for (const upgrade of [false, true]) {
       assert.deepEqual(await rows(`select tablename, policyname from pg_policies
         where tablename='prescription_medicines'`),
       [{ tablename: 'prescription_medicines', policyname: 'Read medicines for visible prescriptions' }]);
+      const [constraint] = await rows("select convalidated from pg_constraint where conname='prescription_image_size_5_mib'");
+      assert.equal(constraint.convalidated, !upgrade);
+      assert.equal((await rows("select count(*)::int as count from pg_indexes where indexname in ('prescription_drafts_patient_id_idx', 'prescription_drafts_uploader_id_idx', 'prescriptions_patient_id_idx', 'prescriptions_uploader_id_idx')"))[0].count, 4);
       if (upgrade) {
         assert.equal((await rows('select image_size_bytes from public.prescriptions'))[0].image_size_bytes, 5242881);
         assert.equal((await rows('select metadata from storage.objects'))[0].metadata.size, 5242881);
         assert.deepEqual(await write(legacyDraft, null, 'legacy'), { legacy: true });
         await assert.rejects(db.exec('alter table public.prescriptions validate constraint prescription_image_size_5_mib'),
           { code: '23514' });
-      } else {
-        await db.exec('alter table public.prescriptions validate constraint prescription_image_size_5_mib');
       }
+
+      const create = () => rows("select public.prescription_write_v3($1,'create','rollback-create',$2) as result",
+        [owner, { patient_id: owner }]);
+      await db.exec('begin; set local role service_role');
+      const [abortedCreate] = await create();
+      await db.exec('rollback');
+      assert.deepEqual(await rows('select id from public.prescription_drafts where id=$1', [abortedCreate.result.id]), []);
+      await as('service_role', owner, async () => {
+        const [first, second] = await Promise.all([create(), create()]);
+        assert.deepEqual(first, second);
+        assert.notEqual(first[0].result.id, abortedCreate.result.id);
+        assert.equal((await rows("select count(*)::int as count from public.prescription_request_results where request_key='rollback-create'"))[0].count, 1);
+        await assert.rejects(rows("select public.prescription_write_v3(null,'create','missing-actor',$1)",
+          [{ patient_id: owner }]), { code: 'PT400' });
+      });
 
       const mixed = await draft(other);
       for (const actor of [owner, other]) {
@@ -126,6 +142,12 @@ for (const upgrade of [false, true]) {
         assert.equal(saved.image_size_bytes, size);
         assert.equal(saved.medicines.length, 1);
         assert.deepEqual(await write(candidate.id, null), saved);
+        assert.deepEqual(await write(candidate.id, proof), saved);
+        assert.deepEqual((await rows("select response, confirmation_id, confirmation_proof from public.prescription_request_results where request_key=$1",
+          [candidate.id]))[0], { response: {}, confirmation_id: saved.id, confirmation_proof: proof });
+        await assert.rejects(write(candidate.id, { ...proof, etag: '"replaced"' }), { code: 'PT409' });
+        await assert.rejects(write(candidate.id, { ...proof, etag: '"replaced"' }, candidate.id + '-other-key'),
+          { code: 'PT409' });
         await assert.rejects(write(candidate.id, null, candidate.id, owner, 2), { code: 'PT409' });
         await as('authenticated', owner, async () => {
           assert.equal((await rows('select id from public.prescription_medicines where prescription_id=$1',

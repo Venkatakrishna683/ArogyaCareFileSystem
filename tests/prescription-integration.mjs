@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pngAtSize } from './prescription-image-fixture.mjs';
+import { dropConfirmationResponse } from './prescription-dropped-response.mjs';
+import { evidenceError, evidenceRoute } from './prescription-evidence.mjs';
 
 // A synthetic 1×1 PNG. Keep the same bytes for upload, download and preview.
 const image = Buffer.from(
@@ -49,8 +51,10 @@ const results = [];
 const requests = [];
 const responseDetails = new WeakMap();
 let saved;
-let downloadedImage;
+let verifiedImageBytes;
 let current = 'Test configuration';
+
+class EvidenceFailure extends Error {}
 
 async function step(label, action) {
   current = label;
@@ -74,7 +78,7 @@ async function request(path, { method = 'GET', token, body, mime, key, fixture, 
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  const route = path.split("?")[0].replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "{id}");
+  const route = evidenceRoute(path);
   const entry = { check: current, request: method + " " + route, fixture, status: "", detail: "" };
   requests.push(entry);
   const started = performance.now();
@@ -93,7 +97,7 @@ async function request(path, { method = 'GET', token, body, mime, key, fixture, 
     const reason = error.name === "TimeoutError" ? "TimeoutError" : error.cause?.code;
     entry.status = "No HTTP response";
     entry.detail = /^(?:TimeoutError|ECONNRESET|ETIMEDOUT|ENOTFOUND|UND_ERR_[A-Z_]+|EPIPE)$/.test(reason) ? reason : "Transport failure";
-    throw new Error([entry.request, fixture, entry.status, entry.detail].filter(Boolean).join(" ? "));
+    throw new EvidenceFailure([entry.request, fixture, entry.status, entry.detail].filter(Boolean).join(" ? "));
   } finally {
     if (traceUpload) {
       sent.unsubscribe(markSent);
@@ -104,17 +108,7 @@ async function request(path, { method = 'GET', token, body, mime, key, fixture, 
   entry.status = response.status;
   if (!response.ok) {
     const error = await response.clone().json().catch(() => ({}));
-    const knownMessages = new Set([
-      "Invalid or unsupported prescription image", "Corrupted or truncated prescription image",
-      "Missing or oversized prescription image", "Prescription image exceeds 5 MiB", "Upload a valid image before confirming",
-      "Draft already has an uploaded image", "Idempotency key conflict",
-      "Review the current draft version before confirming", "Open draft not found",
-      "Draft not found", "Image upload failed", "Image retrieval failed",
-      "Unexpected prescription service error",
-    ]);
-    const code = error.error_code ?? error.code;
-    if (knownMessages.has(error.error)) entry.detail = error.error;
-    else if (["invalid_credentials", "email_not_confirmed", "PT404", "PT409"].includes(code)) entry.detail = code;
+    entry.detail = evidenceError(error);
   }
   responseDetails.set(response, entry);
   return response;
@@ -123,7 +117,7 @@ async function request(path, { method = 'GET', token, body, mime, key, fixture, 
 function expectStatus(response, expected) {
   if (!expected.includes(response.status)) {
     const { request, fixture, detail } = responseDetails.get(response);
-    throw new Error([request, fixture, "Expected HTTP " + expected.join(" or ") + ", got " + response.status, detail].filter(Boolean).join(" ? "));
+    throw new EvidenceFailure([request, fixture, "Expected HTTP " + expected.join(" or ") + ", got " + response.status, detail].filter(Boolean).join(" ? "));
   }
 }
 
@@ -133,7 +127,7 @@ async function json(path, options, expected = [200]) {
     const error = await response.json().catch(() => ({}));
     const code = error.error_code ?? error.code;
     const suffix = ['invalid_credentials', 'email_not_confirmed', 'over_request_rate_limit'].includes(code) ? ` (${code})` : '';
-    throw new Error(`${path.split('?')[0]} returned HTTP ${response.status}${suffix}`);
+    throw new EvidenceFailure(`${path.split('?')[0]} returned HTTP ${response.status}${suffix}`);
   }
   expectStatus(response, expected);
   return response.json();
@@ -167,14 +161,14 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
 try {
   await step('Test configuration', () => {
     if (!process.env[keyName]) {
-      throw new Error(`Set ${keyName} to the test project's public API key`);
+      throw new EvidenceFailure(`Set ${keyName} to the test project's public API key`);
     }
     if (cloud) {
       const names = ['KAN7_OWNER_EMAIL', 'KAN7_OWNER_PASSWORD', 'KAN7_OTHER_EMAIL', 'KAN7_OTHER_PASSWORD'];
       const missing = (oversizedOnly ? names.slice(0, 2) : names).filter((name) => !process.env[name]);
-      if (missing.length) throw new Error(`Missing environment variables: ${missing.join(', ')}`);
+      if (missing.length) throw new EvidenceFailure(`Missing environment variables: ${missing.join(', ')}`);
       if (!oversizedOnly && process.env.KAN7_OWNER_EMAIL.toLowerCase() === process.env.KAN7_OTHER_EMAIL.toLowerCase()) {
-        throw new Error('Provide two distinct synthetic users');
+        throw new EvidenceFailure('Provide two distinct synthetic users');
       }
     }
   });
@@ -411,12 +405,12 @@ try {
       assert.equal(row.review_state, 'reviewed');
       assert.equal(row.medicines.length, 2);
     });
-    const confirmed = await step('Discard the first confirmation response and retry with the same key', async () => {
-      // Cross the HTTP boundary, check transport status, and discard the response body.
-      // The retrying client never learns the original prescription ID from this response.
-      const lostResponse = await request(`${draftPath}/confirm`, confirmOptions(current));
-      expectStatus(lostResponse, [200]);
-      await lostResponse.body?.cancel();
+    const confirmed = await step('Drop the confirmation response at the transport and retry with the same key', async () => {
+      await dropConfirmationResponse(async () => {
+        const upstream = await request(`${draftPath}/confirm`, confirmOptions(current));
+        expectStatus(upstream, [200]);
+        await upstream.body?.cancel();
+      });
       const committed = await json(`/rest/v1/prescriptions?draft_id=eq.${draft.id}&select=id`, owner);
       assert.equal(committed.length, 1);
       const [row, retry] = await Promise.all([confirm(current), confirm(current)]);
@@ -467,7 +461,7 @@ try {
       const response = await request(downloadPath, owner);
       expectStatus(response, [200]);
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
-      downloadedImage = image;
+      verifiedImageBytes = image.length;
     });
     await step('Reject truncated and MIME-mismatched objects uploaded directly to Storage', async () => {
       for (const [name, bytes, mime] of [
@@ -621,7 +615,8 @@ try {
 } catch (error) {
   const reason = error instanceof assert.AssertionError
     ? 'Response did not match the expected synthetic data'
-    : error instanceof SyntaxError ? 'Expected a JSON response' : error.message;
+    : error instanceof SyntaxError ? 'Expected a JSON response'
+    : error instanceof EvidenceFailure ? error.message : 'Unexpected test runner failure';
   results.push([current, `FAIL · ${reason}`]);
   console.error(`FAIL ${current}: ${reason}`);
   process.exitCode = 1;
@@ -647,8 +642,7 @@ ${oversizedOnly ? "Oversized probe only" : "Complete V3 suite"} | Live requests 
 <table><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>
 <h2>HTTP request evidence</h2>
 <table><thead><tr><th>Check</th><th>Request</th><th>Fixture</th><th>Status</th><th>Details</th><th>Client transport</th></tr></thead><tbody>${requestRows}</tbody></table>
-${saved ? `<h2>Saved synthetic records</h2><pre>${escapeHtml(JSON.stringify(saved, (key, value) => ['patient_id', 'uploader_id', 'image_path'].includes(key) ? undefined : value, 2))}</pre>` : ''}
-${downloadedImage ? `<h2>Image verified by authenticated download</h2>
-<img alt="Synthetic one-pixel sample PNG, enlarged" src="data:image/png;base64,${downloadedImage.toString('base64')}">` : ''}
+${saved ? '<p>Verified one saved prescription and its ordered medicine rows.</p>' : ''}
+${verifiedImageBytes !== undefined ? '<p>Verified authenticated image download (' + Number(verifiedImageBytes) + ' bytes).</p>' : ''}
 </html>`, { flag: 'wx' });
 console.log(`HTML report: ${reportPath}`);

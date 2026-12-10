@@ -126,7 +126,7 @@ async function discardOversizedUpload(reader: ReadableStreamDefaultReader<Uint8A
 }
 
 export async function validateImage(response: Request | Response, decode: DecodeImage) {
-  const mime = response.headers.get('content-type')?.trim().toLowerCase() ?? '';
+  const declaredMime = response.headers.get('content-type')?.trim().toLowerCase() ?? '';
   const declaredSize = response.headers.get('content-length');
   if (!response.body) throw new InvalidImage('Missing or oversized prescription image');
   const sizeHint = Number(declaredSize);
@@ -145,32 +145,47 @@ export async function validateImage(response: Request | Response, decode: Decode
     throw new OversizedImage('Prescription image exceeds 5 MiB');
   }
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  let buffer = new Uint8Array(0);
   let size = 0;
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    void reader.cancel().catch(() => {});
+  }, 30_000);
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      size += value.length;
-      if (size > maxImageBytes) {
-        if (response instanceof Request && size <= discardCeiling) {
-          await discardOversizedUpload(reader, discardCeiling - size);
+      const nextSize = size + value.length;
+      if (nextSize > maxImageBytes) {
+        if (response instanceof Request && nextSize <= discardCeiling) {
+          await discardOversizedUpload(reader, discardCeiling - nextSize);
         }
         throw new OversizedImage('Prescription image exceeds 5 MiB');
       }
-      chunks.push(value);
+      if (nextSize > buffer.length) {
+        const grown = new Uint8Array(Math.min(maxImageBytes, Math.max(nextSize, buffer.length * 2)));
+        grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(value, size);
+      size = nextSize;
     }
+    requireImage(!timedOut);
   } finally {
+    clearTimeout(timeout);
     void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
   requireImage(declaredSize === null || Number(declaredSize) === size);
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
+  const bytes = buffer.subarray(0, size);
+  requireImage(bytes.length >= 24);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const mime = view.getBigUint64(0) === 0x89504e470d0a1a0an ? 'image/png'
+    : view.getUint16(0) === 0xffd8 ? 'image/jpeg'
+    : view.getUint32(0) === 0x52494646 && view.getUint32(8) === 0x57454250 ? 'image/webp'
+    : null;
+  requireImage(mime && mime === declaredMime);
   const expected = inspectImage(bytes, mime);
   try {
     const actual = decode(bytes);

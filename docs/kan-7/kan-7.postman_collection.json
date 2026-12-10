@@ -16,7 +16,7 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Content-Type",
@@ -43,7 +43,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "try {",
-                  "  pm.environment.unset('owner_token');",
+                  "  await pm.vault.unset('kan7-owner-token');",
                   "  const email = pm.environment.get('owner_email');",
                   "  const password = await pm.vault.get('kan7-owner-password');",
                   "  if (!email || !password) throw new Error('Missing synthetic credentials');",
@@ -65,7 +65,7 @@
                   "const session = pm.response.json();",
                   "pm.test('Authenticated synthetic user', () => { pm.expect(session.user.role).to.eql('authenticated'); pm.expect(session.user.is_anonymous).not.to.eql(true); pm.expect(session.access_token).to.be.a('string').and.not.empty; });",
                   "if (!session.access_token || session.user.role !== 'authenticated' || session.user.is_anonymous) throw new Error('Expected an authenticated Supabase user');",
-                  "pm.environment.set('owner_token',session.access_token);",
+                  "await pm.vault.set('kan7-owner-token',session.access_token);",
                   "pm.environment.set('patient_id',session.user.id);",
                   "pm.environment.set('create_key',pm.variables.replaceIn('{{$guid}}'));",
                   "pm.environment.set('confirm_key',pm.variables.replaceIn('{{$guid}}'));",
@@ -88,7 +88,7 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Content-Type",
@@ -115,7 +115,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "try {",
-                  "  pm.environment.unset('other_token');",
+                  "  await pm.vault.unset('kan7-other-token');",
                   "  const email = pm.environment.get('other_email');",
                   "  const password = await pm.vault.get('kan7-other-password');",
                   "  if (!email || !password) throw new Error('Missing synthetic credentials');",
@@ -138,7 +138,7 @@
                   "pm.test('Authenticated synthetic user', () => { pm.expect(session.user.role).to.eql('authenticated'); pm.expect(session.user.is_anonymous).not.to.eql(true); pm.expect(session.access_token).to.be.a('string').and.not.empty; });",
                   "if (!session.access_token || session.user.role !== 'authenticated' || session.user.is_anonymous) throw new Error('Expected an authenticated Supabase user');",
                   "if (session.user.id === pm.environment.get('patient_id')) throw new Error('Use a distinct second synthetic account');",
-                  "pm.environment.set('other_token',session.access_token);",
+                  "await pm.vault.set('kan7-other-token',session.access_token);",
                   "}"
                 ]
               }
@@ -158,11 +158,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -199,11 +199,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Content-Type",
@@ -239,11 +239,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               }
             ]
           },
@@ -269,11 +269,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Content-Type",
@@ -313,11 +313,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Content-Type",
@@ -356,11 +356,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -407,11 +407,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               }
             ]
           },
@@ -437,11 +437,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               }
             ],
             "auth": {
@@ -469,11 +469,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               }
             ],
             "auth": {
@@ -506,11 +506,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Content-Type",
@@ -546,11 +546,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Content-Type",
@@ -586,11 +586,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Content-Type",
@@ -626,11 +626,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{owner_token}}"
+                "value": "Bearer {{vault:kan7-owner-token}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -673,11 +673,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{other_token}}"
+                "value": "Bearer {{vault:kan7-other-token}}"
               },
               {
                 "key": "Content-Type",
@@ -713,11 +713,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{other_token}}"
+                "value": "Bearer {{vault:kan7-other-token}}"
               }
             ]
           },
@@ -743,11 +743,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{other_token}}"
+                "value": "Bearer {{vault:kan7-other-token}}"
               }
             ]
           },
@@ -773,11 +773,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{other_token}}"
+                "value": "Bearer {{vault:kan7-other-token}}"
               }
             ]
           },
@@ -804,11 +804,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{other_token}}"
+                "value": "Bearer {{vault:kan7-other-token}}"
               }
             ],
             "auth": {
@@ -836,7 +836,7 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               }
             ],
             "auth": {
@@ -863,7 +863,7 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
@@ -894,11 +894,11 @@
             "header": [
               {
                 "key": "apikey",
-                "value": "{{public_key}}"
+                "value": "{{vault:kan7-public-key}}"
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{other_token}}"
+                "value": "Bearer {{vault:kan7-other-token}}"
               }
             ],
             "auth": {
@@ -1004,13 +1004,10 @@
       "script": {
         "type": "text/javascript",
         "exec": [
-          "if (pm.variables.get('base_url') !== 'https://amnjhasquvkascwdjkqf.supabase.co') {",
+          "const target = pm.variables.replaceIn(pm.request.url.toString());",
+          "if (!target.startsWith('https://amnjhasquvkascwdjkqf.supabase.co/')) {",
           "  pm.execution.skipRequest();",
-          "  throw new Error('Select the isolated KAN-7 environment');",
-          "}",
-          "if (pm.request.method !== \"OPTIONS\" && !/^sb_publishable_[A-Za-z0-9_-]+$/.test(pm.variables.get('public_key') || '')) {",
-          "  pm.execution.skipRequest();",
-          "  throw new Error('Set the isolated publishable API key locally');",
+          "  throw new Error('Use the isolated KAN-7 target');",
           "}"
         ]
       }
