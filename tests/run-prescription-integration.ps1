@@ -1,6 +1,9 @@
-param([switch]$OversizedOnly, [switch]$PlatformFixturesOnly, [switch]$RaceFixtures)
+param([switch]$OversizedOnly, [switch]$PlatformFixturesOnly, [switch]$RaceFixtures, [switch]$TargetedClosure)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+if ($TargetedClosure -and ($OversizedOnly -or $PlatformFixturesOnly -or $RaceFixtures)) {
+    throw 'Run TargetedClosure on its own.'
+}
 
 $node = Get-Command node.exe -ErrorAction SilentlyContinue
 if ($node) {
@@ -27,7 +30,8 @@ if ($publishable -notmatch '^sb_publishable_[A-Za-z0-9_-]+$') {
     throw 'Use the isolated project publishable API key.'
 }
 
-$test = Join-Path $PSScriptRoot 'prescription-integration.mjs'
+$testName = if ($TargetedClosure) { 'prescription-targeted-hosted.mjs' } else { 'prescription-integration.mjs' }
+$test = Join-Path $PSScriptRoot $testName
 $start = [System.Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $nodePath
 $start.Arguments = '"' + $test + '" --isolated-kan7'
@@ -36,8 +40,8 @@ if ($PlatformFixturesOnly) { $start.Arguments += ' --platform-fixtures-only' }
 if ($RaceFixtures) { $start.Arguments += ' --race-fixtures' }
 $start.WorkingDirectory = (Get-Location).Path
 $start.UseShellExecute = $false
-$start.RedirectStandardOutput = $true
-$start.RedirectStandardError = $true
+$start.RedirectStandardOutput = -not $TargetedClosure
+$start.RedirectStandardError = -not $TargetedClosure
 $start.EnvironmentVariables['KAN7_ISOLATED_PUBLIC_KEY'] = $publishable
 $publishable = $null
 
@@ -50,7 +54,7 @@ $variables = @{
 $process = $null
 try {
     $inputNames = @('KAN7_OWNER_EMAIL','KAN7_OWNER_PASSWORD')
-    if (-not $OversizedOnly) { $inputNames += @('KAN7_OTHER_EMAIL','KAN7_OTHER_PASSWORD') }
+    if (-not ($OversizedOnly -or $TargetedClosure)) { $inputNames += @('KAN7_OTHER_EMAIL','KAN7_OTHER_PASSWORD') }
     foreach ($name in $inputNames) {
         $inputValue = Read-Host $variables[$name] -AsSecureString
         try {
@@ -66,6 +70,17 @@ try {
 } finally {
     foreach ($name in $variables.Keys) {
         $start.EnvironmentVariables.Remove($name)
+    }
+    $start.EnvironmentVariables.Remove('KAN7_ISOLATED_PUBLIC_KEY')
+}
+
+if ($TargetedClosure) {
+    try {
+        $process.WaitForExit()
+        exit $process.ExitCode
+    } finally {
+        if (-not $process.HasExited) { $process.Kill() }
+        $process.Dispose()
     }
 }
 

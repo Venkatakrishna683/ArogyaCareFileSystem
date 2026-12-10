@@ -1,5 +1,13 @@
 # Test KAN-7 in Postman
 
+## Targeted PR verification
+
+From the KAN-7 workspace, run `& .\tests\run-prescription-integration.ps1 -TargetedClosure` in interactive PowerShell. It prompts for the isolated publishable key if needed, then masks the synthetic owner's email and password. It tests a 5242881-byte chunked upload without Content-Length and waits for the same working bearer to expire naturally. Leave the terminal open until both results appear. The command uses only the isolated project and prints status evidence without credentials or tokens.
+
+While it waits, verify the collection in Postman Desktop using step 1 below. Send **Sign in owner** (200), **Sign in other** (200), **Create draft** (201), **Read draft** (200) and **Other patient cannot read draft** (404). This demonstrates that both sign-in scripts can write bearer tokens to Local Vault and protected requests can use those tokens. Capture only request names, HTTP status and the **Test Results** tab. Remove both bearer entries from Local Vault after the check.
+
+## Full manual workflow
+
 1. Import the [collection](kan-7.postman_collection.json) and [environment](kan-7.postman_environment.json) into Postman Desktop. Select the isolated environment. Set the two confirmed synthetic emails as local values. In Postman Local Vault, save the isolated project's publishable key as `kan7-public-key` and the passwords as `kan7-owner-password` and `kan7-other-password`. Enable Vault script access and grant it to this collection when prompted. Leave the base URL pointed at the isolated project.
 2. Send **Sign in owner**, then **Sign in other**. Both should return 200. The scripts store the short-lived bearer tokens in Local Vault as `kan7-owner-token` and `kan7-other-token`. Use the Test Results tab for sign-in evidence. Keep response bodies, request headers, the console, Vault and environment values out of screenshots. If a token expires, sign in again and restart from **Create draft**. The Vault scripts require Postman Desktop for this workflow. The historical Newman evidence applies to the earlier collection.
 3. Send **Create draft** twice with the same key. Expect 201 both times and compare draft IDs. Before uploading, run **Reject missing bearer** and **Reject invalid bearer** (401), **Other patient cannot create owner draft** (403), and **Other patient cannot stage** and **Other patient cannot read draft** (404). Attach `fixtures/valid.png` for the denied staging request. Capture the Test Results or status for each denial.
