@@ -549,21 +549,24 @@ try {
           }
         }
       });
-      await step('Deny direct confirmation and preserve the confirmed image after stale writes', async () => {
+      await step('Deny direct confirmation as an authenticated patient', async () => {
         expectStatus(await request('/rest/v1/rpc/prescription_write_v3', {
           method: 'POST', token: owner.token, body: {
             p_actor_id: owner.id, p_operation: 'confirm', p_request_key: runId + '-bypass',
             p_payload: { draft_id: draft.id, version: draft.version },
           },
         }), [401, 403, 404]);
+      });
+      await step('Deny stale Storage writes and verify the confirmed bytes', async () => {
         for (const method of ['POST', 'PUT']) {
-          expectStatus(await request('/storage/v1/object/' + objectPath, {
+          const staleWrite = await request('/storage/v1/object/' + objectPath, {
             method, token: owner.token, body: pngAtSize(image, 256), mime: 'image/png', upsert: true,
-          }), [400, 401, 403, 404, 409]);
+          });
+          const intact = await request(downloadPath, owner);
+          expectStatus(intact, [200]);
+          assert.deepEqual(Buffer.from(await intact.arrayBuffer()), image);
+          expectStatus(staleWrite, [400, 401, 403, 404, 409]);
         }
-        const intact = await request(downloadPath, owner);
-        expectStatus(intact, [200]);
-        assert.deepEqual(Buffer.from(await intact.arrayBuffer()), image);
       });
       await step('Use a genuine refreshed session and retain cross-patient denial', async () => {
         const refresh = (token) => json('/auth/v1/token?grant_type=refresh_token', {

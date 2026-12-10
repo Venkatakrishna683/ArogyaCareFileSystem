@@ -7,6 +7,8 @@ import test from 'node:test';
 const moduleFolder = process.env.KAN7_SQL_TEST_MODULES;
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const migrationFiles = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+const phase1Start = migrationFiles.indexOf('20261209083030_kan7_self_only_hardening.sql');
+assert(phase1Start >= 0, 'Phase 1 migration is missing');
 const owner = '10000000-0000-4000-8000-000000000001';
 const other = '10000000-0000-4000-8000-000000000002';
 const legacyDraft = '20000000-0000-4000-8000-000000000001';
@@ -38,7 +40,7 @@ for (const upgrade of [false, true]) {
         insert into auth.users values ('${owner}'), ('${other}');
       `);
       const apply = async (name) => db.exec(await readFile(new URL(name, migrations), 'utf8'));
-      for (const migration of upgrade ? migrationFiles.slice(0, -2) : migrationFiles) await apply(migration);
+      for (const migration of upgrade ? migrationFiles.slice(0, phase1Start) : migrationFiles) await apply(migration);
       if (upgrade) {
         await db.exec(`
           insert into public.prescription_drafts(id, patient_id, uploader_id, status, reviewed_version)
@@ -50,7 +52,7 @@ for (const upgrade of [false, true]) {
           insert into public.prescription_request_results values ('${owner}','confirm','legacy',
             jsonb_build_object('draft_id','${legacyDraft}','version',1), '{"legacy":true}');
         `);
-        for (const migration of migrationFiles.slice(-2)) await apply(migration);
+        for (const migration of migrationFiles.slice(phase1Start)) await apply(migration);
       }
       const rows = async (sql, params) => (await db.query(sql, params)).rows;
       const as = async (role, actor, action) => {
@@ -164,10 +166,12 @@ for (const upgrade of [false, true]) {
         });
         await as('service_role', owner, async () => {
           await assert.rejects(db.query('update storage.objects set metadata = $1 where name = $2',
-            [{ size: 1 }, candidate.image_path]), { code: 'PT409' });
+            [{ size: 1 }, candidate.image_path]), { code: '42501' });
           await assert.rejects(db.query('delete from storage.objects where name=$1', [candidate.image_path]),
-            { code: 'PT409' });
-          await assert.rejects(insert(candidate.image_path, size), { code: 'PT409' });
+            { code: '42501' });
+          await assert.rejects(insert(candidate.image_path, size), { code: '42501' });
+          assert.deepEqual(await rows('select metadata from storage.objects where name=$1', [candidate.image_path]),
+            [{ metadata: { size, eTag: proof.etag, mimetype: proof.mime } }]);
           await assert.rejects(rows('select public.confirm_prescription_v1($1,$2,null,null)',
             [candidate.id, owner]), { code: '42883' });
           await assert.rejects(rows('select public.confirm_prescription_request_v3($1,null)', [owner]),
