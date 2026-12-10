@@ -9,29 +9,25 @@ import 'routes/app_router.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  try {
-    await Supabase.initialize(
-      url: SupabaseConfig.url,
-      anonKey: SupabaseConfig.anonKey,
-    );
-  } catch (e) {
-    debugPrint('Supabase init failed: $e');
+  if (SupabaseConfig.isConfigured) {
+    try {
+      await Supabase.initialize(
+        url: SupabaseConfig.url,
+        anonKey: SupabaseConfig.anonKey,
+      );
+    } catch (e) {
+      debugPrint('Supabase init failed: $e');
+    }
+  } else {
+    debugPrint('Supabase not configured - Missing SUPABASE_URL / SUPABASE_ANON_KEY');
   }
-
-  // FIXED - AC4 + AC7 - App open ayyagane session + OTP state restore cheyyi
-  // Idi ledu kabatte Refresh kotte Language ki veltundhi
   final auth = AuthProvider();
   await auth.restoreSession();
   await auth.restoreOtpState();
-
-  // FIXED - AC7 - Start route decide cheyyi
   String startRoute = '/language';
   if (auth.isLoggedIn) {
-    startRoute = '/home'; // Already login ayyunte - Direct Home
+    startRoute = '/home'; 
   } else if (auth.phone != null) {
-    // OTP pending lo unte - Direct OTP Screen - Language ki kaadu
-    // restoreOtpState lo phone set avvali - Kani ippudu phone restore avvatledu kabatti kindha fix chudu
     startRoute = '/otp';
   } else {
     final prefsPhone = auth.phone;
@@ -57,7 +53,6 @@ class ArogyaCareFileSystemApp extends StatelessWidget {
         title: 'ArogyaFile',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
-        // FIXED - Static router kaadu - startRoute tho router
         routerConfig: AppRouter.getRouter(startRoute),
       ),
     );

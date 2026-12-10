@@ -8,7 +8,7 @@ import '../../../core/l10n/app_strings.dart';
 
 // Frontend-only - Supabase Backend M1-01 session ni verify chesthadhi
 // Backend logic ni ikkada rayam - Supabase session ye final
-// DEMO MODE - Backend Phone Provider OFF unna - 123456 tho Home ki vellali
+// No hardcoded auth codes / keys - Config via --dart-define only
 class AuthProvider extends ChangeNotifier {
   final _service = AuthService();
   bool isLoading = false;
@@ -129,17 +129,9 @@ class AuthProvider extends ChangeNotifier {
           err.contains('SERVICE_UNAVAILABLE') ||
           err.contains('Unsupported phone provider') ||
           err.contains('Phone provider')) {
-        // DEMO MODE - FRONTEND ONLY - Backend OFF unna - OTP Screen ki vellali
-        // Real OTP raadu - OTP Screen lo 123456 tho login avvali
-        error = null;
-        phone = AuthService.normalizePhone(phoneNumber);
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setInt('last_otp_time', DateTime.now().millisecondsSinceEpoch);
-        await prefs.setString('pending_phone', phone!);
-        resendCooldown = 30;
-        _startTimer();
-        notifyListeners();
-        return true;
+        // Backend Phone Provider OFF - User ki localized message chupistham
+        // No hardcoded bypass - Real OTP kosam Backend kavali
+        error = t('service_unavailable');
       } else {
         error = err;
       }
@@ -166,32 +158,9 @@ class AuthProvider extends ChangeNotifier {
     isLoading = true;
     error = null;
     notifyListeners();
-
-    // DEMO MODE - FRONTEND ONLY - Backend OFF unna - 123456 tho Home ki vellali
-    // Backend ni adagam - Demo profile tho Home ki pampistham
-    if (otp == '123456') {
-      final normalized = AuthService.normalizePhone(phoneNumber);
-      profile = ProfileModel(
-        userId: 'demo-user',
-        phone: normalized,
-        locale: locale,
-        requestedRole: 'patient',
-        effectiveRoles: ['patient'],
-        isApproved: true,
-      );
-      phone = normalized;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('saved_phone', phone!);
-      await prefs.setString('saved_user_id', profile!.userId);
-      await prefs.setString('saved_language', selectedLanguage);
-      await prefs.remove('pending_phone');
-      isLoading = false;
-      notifyListeners();
-      return true;
-    }
-
     try {
       // Supabase session - Backend verify chesindhi - Frontend nundi fake ID ledu
+      // No hardcoded OTP - Backend nundi vachina OTP matrame valid
       final data = await _service.verifyOtp(phoneNumber, otp);
       profile = ProfileModel(
         userId: data['userId'] as String,
@@ -227,24 +196,6 @@ class AuthProvider extends ChangeNotifier {
   // Approval / effectiveRoles - Server getMe nundi matrame - Local ga force cheyyam
   Future<bool> requestRole(String role) async {
     if (profile == null) return false;
-
-    // DEMO MODE - FRONTEND ONLY - demo-user ki Backend vaddu
-    // Backend lo demo-user ledu - Adigithe Retry vasthadhi
-    if (profile!.userId == 'demo-user') {
-      profile = ProfileModel(
-        userId: profile!.userId,
-        phone: profile!.phone,
-        locale: profile!.locale,
-        requestedRole: role,
-        effectiveRoles: [role],
-        isApproved: true,
-      );
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('saved_language', selectedLanguage);
-      notifyListeners();
-      return true;
-    }
-
     try {
       await _service.updatePreferences(userId: profile!.userId, requestedRole: role);
       // Server nundi fresh profile theesukuntam - Local guess vaddu
