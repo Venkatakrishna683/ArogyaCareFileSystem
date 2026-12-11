@@ -1,13 +1,20 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+};
+
 serve(async (req) => {
   try {
-    if (req.method === "OPTIONS") return new Response("ok", { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, content-type, apikey" } });
+    if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
     const authHeader = req.headers.get("Authorization");
     const apikeyHeader = req.headers.get("apikey")!;
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
-    if (!authHeader) return new Response(JSON.stringify({ error: "Unauthorized - No token" }), { status: 401, headers: { "Content-Type": "application/json" } });
+    if (!authHeader) return new Response(JSON.stringify({ error: "Unauthorized - No token" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const userRes = await fetch(baseUrl + "/auth/v1/user", { headers: { apikey: apikeyHeader, Authorization: authHeader } });
-    if (!userRes.ok) return new Response(JSON.stringify({ error: "Unauthorized - Invalid token" }), { status: 401, headers: { "Content-Type": "application/json" } });
+    if (!userRes.ok) return new Response(JSON.stringify({ error: "Unauthorized - Invalid token" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const user = await userRes.json();
     const userId = user.id;
     const getRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId + "&select=*", { headers: { apikey: apikeyHeader, Authorization: authHeader } });
@@ -17,10 +24,10 @@ serve(async (req) => {
       const insRes = await fetch(baseUrl + "/rest/v1/users", { method: "POST", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify({ user_id: userId, phone: user.phone || "", locale: "Telugu", requested_role: "Patient", effective_roles: ["Patient"], approved: true }) });
       const insRows = await insRes.json();
       profile = Array.isArray(insRows) ? insRows[0] : null;
-      if (!profile) return new Response(JSON.stringify({ error: "INSERT FAILED", detail: insRows }), { status: 500, headers: { "Content-Type": "application/json" } });
+      if (!profile) return new Response(JSON.stringify({ error: "INSERT FAILED", detail: insRows }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
-    return new Response(JSON.stringify({ userId: profile.user_id, locale: profile.locale, requestedRole: profile.requested_role, effectiveRoles: profile.effective_roles, approved: profile.approved, phone: profile.phone || "" }), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
+    return new Response(JSON.stringify({ userId: profile.user_id, locale: profile.locale, requestedRole: profile.requested_role, effectiveRoles: profile.effective_roles, approved: profile.approved, phone: profile.phone || "" }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e) {
-    return new Response(JSON.stringify({ error: "CRASH", detail: String(e) }), { status: 500, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ error: "CRASH", detail: String(e) }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
 });
