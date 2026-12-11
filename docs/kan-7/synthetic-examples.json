@@ -1,0 +1,93 @@
+{
+  "draft": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "patient_id": "00000000-0000-4000-8000-000000000001",
+    "uploader_id": "00000000-0000-4000-8000-000000000001",
+    "image_bucket": "prescription-images-v1",
+    "image_path": "00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002",
+    "created_at": "2026-12-07T00:00:00Z",
+    "status": "draft",
+    "version": 2,
+    "review_state": "editing",
+    "reviewed_version": null,
+    "details": {
+      "doctor_name": "Synthetic Doctor",
+      "hospital_name": "Demo Clinic",
+      "issue_date": "2026-01-15"
+    },
+    "medicines": [
+      {
+        "name": "Synthetic Medicine A",
+        "dose": null,
+        "duration_days": null,
+        "frequency": null,
+        "morning": false,
+        "afternoon": null,
+        "night": null
+      }
+    ]
+  },
+  "edit": {
+    "version": 1,
+    "doctor_name": "Synthetic Doctor",
+    "hospital_name": "Demo Clinic",
+    "issue_date": "2026-01-15",
+    "medicines": [
+      {
+        "name": "Synthetic Medicine A",
+        "dose": null,
+        "duration_days": null,
+        "frequency": null,
+        "morning": false,
+        "afternoon": null,
+        "night": null
+      }
+    ]
+  },
+  "review": {
+    "version": 2
+  },
+  "prescription": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "draft_id": "00000000-0000-4000-8000-000000000002",
+    "patient_id": "00000000-0000-4000-8000-000000000001",
+    "uploader_id": "00000000-0000-4000-8000-000000000001",
+    "image_bucket": "prescription-images-v1",
+    "image_path": "00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002",
+    "doctor_name": "Synthetic Doctor",
+    "hospital_name": "Demo Clinic",
+    "issue_date": "2026-01-15",
+    "status": "active",
+    "image_content_type": "image/png",
+    "image_size_bytes": 72,
+    "confirmed_at": "2026-12-07T00:00:00Z",
+    "medicines": [
+      {
+        "name": "Synthetic Medicine A",
+        "dose": null,
+        "duration_days": null,
+        "frequency": null,
+        "morning": false,
+        "afternoon": null,
+        "night": null,
+        "id": "00000000-0000-4000-8000-000000000004",
+        "prescription_id": "00000000-0000-4000-8000-000000000003",
+        "position": 1
+      }
+    ]
+  },
+  "failures": {
+    "oversized": {
+      "status": 413,
+      "error": "Prescription image exceeds 5 MiB"
+    },
+    "mismatch": {
+      "status": 422,
+      "error": "Invalid or unsupported prescription image"
+    },
+    "foreignDraft": {
+      "status": 404,
+      "error": "Draft not found"
+    }
+  }
+}
