@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import { createHandler } from '../supabase/functions/v1/handler.ts';
 
 const moduleFolder = process.env.KAN7_SQL_TEST_MODULES;
 const migrations = new URL('../supabase/migrations/', import.meta.url);
@@ -12,12 +15,35 @@ assert(phase1Start >= 0, 'Phase 1 migration is missing');
 const owner = '10000000-0000-4000-8000-000000000001';
 const other = '10000000-0000-4000-8000-000000000002';
 const legacyDraft = '20000000-0000-4000-8000-000000000001';
+const signingKey = 'ab'.repeat(32);
+const pgPort = process.env.KAN7_LOCAL_PG_PORT;
 
-for (const upgrade of [false, true]) {
+function signed(operation, actor, key, payload, issued_at = Math.floor(Date.now() / 1000)) {
+  const message = JSON.stringify({ aud: 'kan7-write-v1', actor, issued_at, operation, key, payload });
+  return [message, createHmac('sha256', Buffer.from(signingKey, 'hex')).update(message).digest('hex')];
+}
+
+for (const upgrade of pgPort ? [false] : [false, true]) {
   test(`Phase 1 SQL on ${upgrade ? 'an already-applied prefix with legacy data' : 'a clean installation'}`,
     { skip: !moduleFolder && 'Set KAN7_SQL_TEST_MODULES to run embedded PostgreSQL checks' }, async () => {
-    const { PGlite } = createRequire(resolve(moduleFolder, 'package.json'))('@electric-sql/pglite');
-    const db = new PGlite();
+    const require = createRequire(resolve(moduleFolder, 'package.json'));
+    let db;
+    let connect;
+    if (pgPort) {
+      const { Client } = require('pg');
+      connect = async () => {
+        const client = new Client({ host: '127.0.0.1', port: Number(pgPort), user: 'postgres',
+          database: 'kan7_writer_test', password: process.env.KAN7_LOCAL_PG_PASSWORD, connectionTimeoutMillis: 5000 });
+        await client.connect();
+        return client;
+      };
+      const client = await connect();
+      db = { exec: (sql) => client.query(sql), query: (sql, params) => client.query(sql, params), close: () => client.end() };
+    } else {
+      const { PGlite } = require('@electric-sql/pglite');
+      const { pgcrypto } = require('@electric-sql/pglite/contrib/pgcrypto');
+      db = new PGlite({ extensions: { pgcrypto } });
+    }
     try {
       // Minimal Supabase database fixture. No Auth, Storage HTTP, or CDN service.
       await db.exec(`
@@ -59,11 +85,75 @@ for (const upgrade of [false, true]) {
         await db.exec(`set role ${role}; select set_config('request.jwt.claim.sub','${actor}',false);`);
         try { return await action(); } finally { await db.exec('reset role'); }
       };
+      const invoke = (arguments_) => rows('select public.kan7_write($1,$2) as result', arguments_);
+      const command = (operation, actor, key, payload) => invoke(signed(operation, actor, key, payload));
+      const createCommand = signed('create', owner, 'ownership', { patient_id: owner });
+      await as('service_role', owner, async () => {
+        await assert.rejects(invoke(createCommand), { code: 'PT503' });
+      });
+      await db.query('insert into kan7_private.writer_key(secret) values ($1)', [signingKey]);
+      // Exercise the actual Edge WebCrypto signer against the database verifier.
+      const createThroughEdge = (writerKey, key) => createHandler({
+        url: 'https://fixture.invalid', anonKey: 'fixture', serviceKey: 'fixture',
+        writerKey, functionSlug: 'kan7-signed-writer',
+      }, async (url, options) => {
+        if (url.endsWith('/auth/v1/user')) return Response.json({ id: owner, role: 'authenticated' });
+        assert.equal(new URL(url).pathname, '/rest/v1/rpc/kan7_write');
+        const { p_request, p_signature } = JSON.parse(options.body);
+        try {
+          const [written] = await as('service_role', owner, () => invoke([p_request, p_signature]));
+          return Response.json(written.result);
+        } catch (error) {
+          if (error.code !== 'PT403') throw error;
+          return Response.json({ code: error.code }, { status: 403 });
+        }
+      })(new Request(`https://fixture.invalid/kan7-signed-writer/patients/${owner}/drafts`, {
+        method: 'POST', headers: { Authorization: 'Bearer fixture', 'Idempotency-Key': key },
+      }));
+      const matched = await createThroughEdge(signingKey, 'edge-matched-key');
+      assert.equal(matched.status, 201);
+      assert.equal((await matched.json()).patient_id, owner);
+      const mismatched = await createThroughEdge('cd'.repeat(32), 'edge-mismatched-key');
+      assert.equal(mismatched.status, 502);
+      assert.deepEqual(await mismatched.json(), { error: 'Draft creation failed' });
+      assert.deepEqual(await rows("select 1 from public.prescription_request_results where request_key='edge-mismatched-key'"), []);
+
+      for (const role of ['anon', 'authenticated']) {
+        await as(role, owner, () => assert.rejects(invoke(createCommand), { code: '42501' }));
+      }
+      await as('service_role', other, async () => {
+        const [message, signature] = createCommand;
+        await assert.rejects(invoke([message.replaceAll(owner, other), signature]), { code: 'PT403' });
+        await db.query("select set_config('kan7.verified_actor',$1,false)", [other]);
+        try {
+          await assert.rejects(invoke([message.replaceAll(owner, other), signature]), { code: 'PT403' });
+          const [signedCreate] = await invoke(createCommand);
+          assert.equal(signedCreate.result.patient_id, owner);
+          await assert.rejects(command('create', owner, 'forged-patient', { patient_id: other }), { code: 'PT403' });
+          assert.deepEqual(await rows("select current_setting('kan7.verified_actor') as actor"), [{ actor: other }]);
+        } finally {
+          await db.exec('reset kan7.verified_actor');
+        }
+        await assert.rejects(invoke(signed('create', owner, 'expired', { patient_id: owner }, 1)), { code: 'PT403' });
+        await assert.rejects(command('create', owner, 'forged-patient', { patient_id: other }), { code: 'PT403' });
+        await assert.rejects(rows("select public.prescription_write_v3($1,'create','legacy',$2)",
+          [owner, { patient_id: owner }]), { code: '42883' });
+        await assert.rejects(rows('select kan7_private.confirm_prescription($1,$2,1,null)',
+          [owner, legacyDraft]), { code: '42501' });
+        await assert.rejects(rows('select * from kan7_private.writer_key'), { code: '42501' });
+        await assert.rejects(rows('update public.prescription_drafts set status = status'), { code: '42501' });
+        const [created] = await invoke(createCommand);
+        assert.equal(created.result.patient_id, owner);
+        assert.equal(created.result.uploader_id, owner);
+      });
+      assert.deepEqual(await rows(`
+        select rolcanlogin, rolbypassrls, has_table_privilege('kan7_writer','storage.objects','SELECT') as storage_read,
+          has_table_privilege('kan7_writer','public.prescription_drafts','DELETE') as draft_delete
+        from pg_roles where rolname='kan7_writer'`),
+      [{ rolcanlogin: false, rolbypassrls: false, storage_read: false, draft_delete: false }]);
       const write = async (id, proof, key = id, actor = owner, version = 1) =>
-        as('service_role', actor, async () => (await rows(
-          "select public.prescription_write_v3($1,'confirm',$2,$3) as result",
-          [actor, key, { draft_id: id, version, ...(proof && { image_proof: proof }) }],
-        ))[0].result);
+        as('service_role', actor, async () => (await command('confirm', actor, key,
+          { draft_id: id, version, ...(proof && { image_proof: proof }) }))[0].result);
       const draft = async (patient = owner, reviewed = 1, medicines = [{ name: 'Synthetic' }]) =>
         (await rows(`insert into public.prescription_drafts(patient_id,uploader_id,reviewed_version,medicines)
           values ($1,$2,$3,$4) returning id,image_path`, [patient, owner, reviewed, JSON.stringify(medicines)]))[0];
@@ -78,7 +168,7 @@ for (const upgrade of [false, true]) {
 
       assert.equal((await rows("select public from storage.buckets where id='prescription-images-v1'"))[0].public, false);
       assert.deepEqual(await rows(`select tablename, policyname from pg_policies
-        where tablename='prescription_medicines'`),
+        where tablename='prescription_medicines' and not ('kan7_writer' = any(roles))`),
       [{ tablename: 'prescription_medicines', policyname: 'Read medicines for visible prescriptions' }]);
       const [constraint] = await rows("select convalidated from pg_constraint where conname='prescription_image_size_5_mib'");
       assert.equal(constraint.convalidated, !upgrade);
@@ -91,8 +181,7 @@ for (const upgrade of [false, true]) {
           { code: '23514' });
       }
 
-      const create = () => rows("select public.prescription_write_v3($1,'create','rollback-create',$2) as result",
-        [owner, { patient_id: owner }]);
+      const create = () => command('create', owner, 'rollback-create', { patient_id: owner });
       await db.exec('begin; set local role service_role');
       const [abortedCreate] = await create();
       await db.exec('rollback');
@@ -101,10 +190,34 @@ for (const upgrade of [false, true]) {
         const [first, second] = await Promise.all([create(), create()]);
         assert.deepEqual(first, second);
         assert.notEqual(first[0].result.id, abortedCreate.result.id);
-        assert.equal((await rows("select count(*)::int as count from public.prescription_request_results where request_key='rollback-create'"))[0].count, 1);
-        await assert.rejects(rows("select public.prescription_write_v3(null,'create','missing-actor',$1)",
-          [{ patient_id: owner }]), { code: 'PT400' });
+        await assert.rejects(command('create', null, 'missing-actor', { patient_id: owner }), { code: 'PT403' });
+        const unkeyed = signed('create_unkeyed', owner, null, { draft_id: '30000000-0000-4000-8000-000000000001' });
+        const [draftRow] = await invoke(unkeyed);
+        assert.deepEqual(await invoke(unkeyed), [draftRow]);
+        const id = draftRow.result.id;
+        const [edited] = await command('edit', owner, null, {
+          draft_id: id, version: 1, details: { doctor_name: 'Synthetic' }, medicines: [{ name: 'Synthetic' }],
+        });
+        assert.equal(edited.result.version, 2);
+        const [reviewed] = await command('review', owner, null, { draft_id: id, version: 2 });
+        assert.equal(reviewed.result.reviewed_version, 2);
+
+        // JSON escapes can use six bytes for each UTF-16 code unit accepted by Edge.
+        const textAtLimit = '\u0001'.repeat(250);
+        const medicine = {
+          name: textAtLimit, dose: textAtLimit, frequency: textAtLimit,
+          duration_days: 2147483647, morning: false, afternoon: false, night: false,
+        };
+        const medicines = Array.from({ length: 100 }, () => medicine);
+        const [largeEdit] = await command('edit', owner, null, {
+          draft_id: id, version: 2,
+          details: { doctor_name: textAtLimit, hospital_name: textAtLimit, issue_date: '2026-12-11' },
+          medicines,
+        });
+        assert.equal(largeEdit.result.version, 3);
+        assert.deepEqual(largeEdit.result.medicines, medicines);
       });
+      assert.equal((await rows("select count(*)::int as count from public.prescription_request_results where request_key='rollback-create'"))[0].count, 1);
 
       const mixed = await draft(other);
       for (const actor of [owner, other]) {
@@ -115,8 +228,8 @@ for (const upgrade of [false, true]) {
         await assert.rejects(write(mixed.id, null, mixed.id, actor), { code: 'PT404' });
         await as('service_role', actor, async () => {
           for (const review of [true, false]) {
-            await assert.rejects(rows('select public.change_prescription_draft_v3($1,$2,1,$3,null,null)',
-              [actor, mixed.id, review]), { code: 'PT404' });
+            await assert.rejects(command(review ? 'review' : 'edit', actor, null,
+              { draft_id: mixed.id, version: 1 }), { code: 'PT404' });
           }
         });
       }
@@ -140,6 +253,13 @@ for (const upgrade of [false, true]) {
           continue;
         }
 
+        const [signedMessage, signature] = signed('confirm', owner, candidate.id,
+          { draft_id: candidate.id, version: 1, image_proof: { ...proof, etag: '"other"' } });
+        const altered = JSON.stringify({ ...JSON.parse(signedMessage),
+          payload: { draft_id: candidate.id, version: 1, image_proof: proof } });
+        await as('service_role', owner, () => assert.rejects(invoke([altered, signature]), { code: 'PT403' }));
+        await checkUntouched(candidate.id);
+
         const saved = await write(candidate.id, proof);
         assert.equal(saved.image_size_bytes, size);
         assert.equal(saved.medicines.length, 1);
@@ -155,9 +275,8 @@ for (const upgrade of [false, true]) {
           assert.equal((await rows('select id from public.prescription_medicines where prescription_id=$1',
             [saved.id])).length, 1);
           assert.equal((await rows('select name from storage.objects where name=$1', [candidate.image_path])).length, 1);
-          await assert.rejects(rows("select public.prescription_write_v3($1,'confirm',$2,$3)", [
-            owner, candidate.id, { draft_id: candidate.id, version: 1, image_proof: proof },
-          ]), { code: '42501' });
+          await assert.rejects(command('confirm', owner, candidate.id,
+            { draft_id: candidate.id, version: 1, image_proof: proof }), { code: '42501' });
         });
         await as('authenticated', other, async () => {
           assert.deepEqual(await rows('select id from public.prescription_medicines where prescription_id=$1',
@@ -184,6 +303,46 @@ for (const upgrade of [false, true]) {
         { code: '23514' });
       await checkUntouched(invalid.id);
 
+      if (connect) {
+        const candidate = await draft();
+        await insert(candidate.image_path, 72);
+        const args = signed('confirm', owner, 'concurrent-confirm', {
+          draft_id: candidate.id, version: 1, image_proof: { etag: '"synthetic"', size: 72, mime: 'image/png' },
+        });
+        const peer = await connect();
+        try {
+          const { rows: [{ pid }] } = await peer.query('select pg_backend_pid() as pid');
+          await peer.query("set role service_role; set statement_timeout = '8s'");
+          await db.exec('begin; set local role service_role');
+          const first = await invoke(args);
+          const waiting = peer.query('select public.kan7_write($1,$2) as result', args);
+          // Attach a handler immediately so failures also clean up both sessions.
+          waiting.catch(() => {});
+          let blocked = false;
+          try {
+            for (let attempt = 0; attempt < 40 && !blocked; attempt++) {
+              const [lock] = await rows('select cardinality(pg_blocking_pids($1)) as blockers', [pid]);
+              blocked = lock.blockers === 1;
+              if (!blocked) await delay(25);
+            }
+            assert.ok(blocked, 'The second confirmation reached the lock before the first committed');
+            await db.exec('commit');
+            assert.deepEqual((await waiting).rows, first);
+          } finally {
+            await db.exec('rollback');
+            await waiting.catch(() => {});
+          }
+          const [counts] = await rows(`select
+            (select count(*)::int from public.prescriptions where draft_id=$1) as prescriptions,
+            (select count(*)::int from public.prescription_medicines where prescription_id=$2) as medicines,
+            (select count(*)::int from public.prescription_request_results where request_key='concurrent-confirm') as replays`,
+          [candidate.id, first[0].result.id]);
+          assert.deepEqual(counts, { prescriptions: 1, medicines: 1, replays: 1 });
+        } finally {
+          await peer.end();
+        }
+      }
+
       if (!upgrade) {
         const confirmFirst = await draft();
         const revokeFirst = await draft();
@@ -196,7 +355,9 @@ for (const upgrade of [false, true]) {
           ['revoke_first', revokeFirst.id]]) {
           await rows('select set_config($1,$2,false)', ['kan7_fixture.' + name, value]);
         }
-        await db.exec(await readFile(new URL('./kan7-ac7-race-fixture.sql', import.meta.url), 'utf8'));
+        // Historical AC7 fixture runs as the test administrator.
+        const ac7 = await readFile(new URL('./kan7-ac7-race-fixture.sql', import.meta.url), 'utf8');
+        await db.exec(ac7.replace('public.prescription_write_v3', 'kan7_private.prescription_write_v3'));
         const fixture = async (id, operation) =>
           (await rows('select kan7_ac7_fixture.race($1,$2,0) as result', [id, operation]))[0].result;
         assert.equal((await fixture(confirmFirst.id, 'confirm')).outcome, 'confirmed');

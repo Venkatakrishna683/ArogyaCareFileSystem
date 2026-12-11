@@ -1,9 +1,10 @@
-param([switch]$OversizedOnly, [switch]$PlatformFixturesOnly, [switch]$RaceFixtures, [switch]$TargetedClosure)
+param([switch]$OversizedOnly, [switch]$PlatformFixturesOnly, [switch]$RaceFixtures, [switch]$TargetedClosure, [switch]$IsolatedWriter)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 if ($TargetedClosure -and ($OversizedOnly -or $PlatformFixturesOnly -or $RaceFixtures)) {
     throw 'Run TargetedClosure on its own.'
 }
+if ($IsolatedWriter -and $RaceFixtures) { throw 'The delegated grant fixture is separate from the self-only signed writer.' }
 
 $node = Get-Command node.exe -ErrorAction SilentlyContinue
 if ($node) {
@@ -35,6 +36,10 @@ $test = Join-Path $PSScriptRoot $testName
 $start = [System.Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $nodePath
 $start.Arguments = '"' + $test + '" --isolated-kan7'
+if ($IsolatedWriter) {
+    $start.Arguments += ' --isolated-writer'
+    if (-not $TargetedClosure) { $start.Arguments += ' --phase1' }
+}
 if ($OversizedOnly) { $start.Arguments += ' --oversized-only' }
 if ($PlatformFixturesOnly) { $start.Arguments += ' --platform-fixtures-only' }
 if ($RaceFixtures) { $start.Arguments += ' --race-fixtures' }

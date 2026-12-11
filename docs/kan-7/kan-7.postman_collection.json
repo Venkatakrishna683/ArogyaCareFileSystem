@@ -154,7 +154,7 @@
           "name": "Create draft",
           "request": {
             "method": "POST",
-            "url": "{{base_url}}/functions/v1/v1/patients/{{patient_id}}/drafts",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/patients/{{patient_id}}/drafts",
             "header": [
               {
                 "key": "apikey",
@@ -195,7 +195,7 @@
           "name": "Stage raw image",
           "request": {
             "method": "PUT",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/image",
             "header": [
               {
                 "key": "apikey",
@@ -235,7 +235,7 @@
           "name": "Read draft",
           "request": {
             "method": "GET",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}",
             "header": [
               {
                 "key": "apikey",
@@ -265,7 +265,7 @@
           "name": "Edit draft",
           "request": {
             "method": "PATCH",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}",
             "header": [
               {
                 "key": "apikey",
@@ -309,7 +309,7 @@
           "name": "Review",
           "request": {
             "method": "POST",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/review",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/review",
             "header": [
               {
                 "key": "apikey",
@@ -352,7 +352,7 @@
           "name": "Confirm or replay",
           "request": {
             "method": "POST",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/confirm",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/confirm",
             "header": [
               {
                 "key": "apikey",
@@ -502,7 +502,7 @@
           "name": "Reject truncated PNG",
           "request": {
             "method": "PUT",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/image",
             "header": [
               {
                 "key": "apikey",
@@ -542,7 +542,7 @@
           "name": "Reject PNG declared as JPEG",
           "request": {
             "method": "PUT",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/image",
             "header": [
               {
                 "key": "apikey",
@@ -582,7 +582,7 @@
           "name": "Reject oversized upload",
           "request": {
             "method": "PUT",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/image",
             "header": [
               {
                 "key": "apikey",
@@ -622,7 +622,7 @@
           "name": "Reject unreviewed confirmation",
           "request": {
             "method": "POST",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/confirm",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/confirm",
             "header": [
               {
                 "key": "apikey",
@@ -669,7 +669,7 @@
           "name": "Other patient cannot stage",
           "request": {
             "method": "PUT",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/image",
             "header": [
               {
                 "key": "apikey",
@@ -709,7 +709,7 @@
           "name": "Other patient cannot read draft",
           "request": {
             "method": "GET",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}",
             "header": [
               {
                 "key": "apikey",
@@ -832,7 +832,7 @@
           "name": "Reject missing bearer",
           "request": {
             "method": "GET",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}",
             "header": [
               {
                 "key": "apikey",
@@ -859,7 +859,7 @@
           "name": "Reject invalid bearer",
           "request": {
             "method": "GET",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}",
             "header": [
               {
                 "key": "apikey",
@@ -890,7 +890,7 @@
           "name": "Other patient cannot create owner draft",
           "request": {
             "method": "POST",
-            "url": "{{base_url}}/functions/v1/v1/patients/{{patient_id}}/drafts",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/patients/{{patient_id}}/drafts",
             "header": [
               {
                 "key": "apikey",
@@ -926,7 +926,7 @@
           "name": "Allow approved browser origin",
           "request": {
             "method": "OPTIONS",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/image",
             "header": [
               {
                 "key": "Origin",
@@ -963,7 +963,7 @@
           "name": "Deny unapproved browser origin",
           "request": {
             "method": "OPTIONS",
-            "url": "{{base_url}}/functions/v1/v1/drafts/{{draft_id}}/image",
+            "url": "{{base_url}}/functions/v1/{{function_slug}}/drafts/{{draft_id}}/image",
             "header": [
               {
                 "key": "Origin",
@@ -1008,6 +1008,10 @@
           "if (!target.startsWith('https://amnjhasquvkascwdjkqf.supabase.co/')) {",
           "  pm.execution.skipRequest();",
           "  throw new Error('Use the isolated KAN-7 target');",
+          "}",
+          "if (target.includes('/functions/v1/') && !/^https:\\/\\/amnjhasquvkascwdjkqf\\.supabase\\.co\\/functions\\/v1\\/(?:v1|kan7-signed-writer)\\//.test(target)) {",
+          "  pm.execution.skipRequest();",
+          "  throw new Error('Use a recognized isolated KAN-7 Edge endpoint');",
           "}"
         ]
       }

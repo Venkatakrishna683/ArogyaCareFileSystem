@@ -4,7 +4,8 @@ import { request as httpsRequest } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const origin = 'https://amnjhasquvkascwdjkqf.supabase.co';
-const api = origin + '/functions/v1/v1';
+const api = origin + (process.argv.includes('--isolated-writer')
+  ? '/functions/v1/kan7-signed-writer' : '/functions/v1/v1');
 const maxImageBytes = 5242880;
 const key = process.env.KAN7_ISOLATED_PUBLIC_KEY;
 

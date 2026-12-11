@@ -1,5 +1,7 @@
 # Proposed phone authentication handoff for M1-01, M1-02 and M1-03
 
+Production sign-in must establish a genuine Supabase Auth session before the app enables KAN-7. The M1-01/M1-02 owners must remove demo and synthetic identity paths from the production login flow and verify that phone OTP produces a real session. Synthetic accounts are for isolated acceptance only. KAN-7 derives its actor from the verified Auth user UUID and enforces self-patient access.
+
 M1-01 should configure phone sign-in and the SMS provider in Supabase Auth and own profile provisioning and role approval. M1-02 should normalize to E.164, submit the phone through Supabase Auth and verify the SMS code through the Flutter SDK. This gives Flutter a genuine access token, refresh token and canonical `auth.users.id`. M1-03 continues validating the bearer through Auth and taking the actor UUID from that response.
 
 ```dart
