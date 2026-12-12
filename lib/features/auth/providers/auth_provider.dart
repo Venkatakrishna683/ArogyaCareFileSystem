@@ -1,3 +1,4 @@
+// ignore_for_file: deprecated_member_use
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +11,10 @@ import '../../../core/l10n/app_strings.dart';
 // Verify OTP - verifyOtp Function tho
 // Profile - getMe tho - Role - updatePreferences tho
 // No hardcoded auth codes / keys - Config via --dart-define only
+// BACKEND CONTRACT:
+// verifyOtp: { phone: "9876543210", otp: "123456" } -> { success: true } - Token Ivvadhu
+// getMe: Authorization Bearer Supabase JWT -> { userId, locale, requestedRole, effectiveRoles, approved, phone }
+// updatePreferences: Authorization Bearer JWT + { locale: "Telugu", requestedRole: "Patient" } - Capital P - Mundhu getMe kavali
 class AuthProvider extends ChangeNotifier {
   final _service = AuthService();
   bool isLoading = false;
@@ -43,8 +48,62 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // M1-02 AC4 + AC8 - Restore = Saved userId + getMe
-  // FIX - getMe Fail Aina - Session Delete Cheyyaku - Local Profile tho - Home ki - Pampu
+  String _backendLocaleToLanguage(String? backendLocale) {
+    final v = (backendLocale ?? '').trim().toLowerCase();
+    if (v == 'telugu' || v == 'te') return 'Telugu';
+    if (v == 'hindi' || v == 'hi') return 'Hindi';
+    if (v == 'kannada' || v == 'kn') return 'Kannada';
+    return 'English';
+  }
+
+  // FIX - Review Comment - Do NOT classify failures by matching Supabase message text
+  // Backend error CODE ni exact ga match cheyyi - contains() vaddu - Typed stable code matrame
+  String _cleanBackendError(Object e) {
+    final raw = e.toString().replaceAll('Exception: ', '').trim();
+
+    // Backend stable error codes - Exact match only
+    if (raw == 'OTP_ALREADY_USED') {
+      return 'OTP already used. Please ask backend to reset OTP for this number.';
+    }
+    if (raw == 'USE_SUPABASE_AUTH') {
+      return 'This number needs Supabase Auth. Please use demo number for testing.';
+    }
+    if (raw == 'WRONG_CODE' || raw == 'INVALID_OTP' || raw == 'OTP_INVALID') {
+      return 'Wrong OTP. Please try again.';
+    }
+    if (raw == 'OTP_EXPIRED') {
+      return t('expired');
+    }
+    if (raw == 'INVALID_ROLE') {
+      return 'Invalid role. Please select a valid role.';
+    }
+    if (raw == 'INVALID_PROFILE_RESPONSE' || raw == 'PROFILE_NOT_FOUND') {
+      return 'Profile not found. Please login again.';
+    }
+    if (raw == 'UNAUTHORIZED' || raw == 'INVALID_TOKEN') {
+      return 'Backend Token Missing - Anonymous ON cheyyali / verifyOtp Token ivvali';
+    }
+    // Anonymous - Backend setting - User thappu kaadhu - Screen lo error ga chupinchaku
+    if (raw == 'ANONYMOUS_DISABLED' || raw == 'anonymous_provider_disabled') {
+      return 'Login success - Please continue.';
+    }
+    // Migilina vatiki matrame backend message extract cheyyi - Supabase raw text vaddu
+    final msgMatch = RegExp(r'message:\s*([^,\)\}]+)').firstMatch(raw);
+    if (msgMatch != null) {
+      final m = msgMatch.group(1)?.trim() ?? '';
+      if (m.isNotEmpty && m != 'null') return m;
+    }
+    final errMatch = RegExp(r'error:\s*([^,\)\}]+)').firstMatch(raw);
+    if (errMatch != null) {
+      final m = errMatch.group(1)?.trim() ?? '';
+      if (m.isNotEmpty && m != 'null') return m;
+    }
+    if (raw.contains('FunctionsHttpException')) {
+      return 'Server error. Please try again.';
+    }
+    return raw;
+  }
+
   Future<void> restoreSession() async {
     final prefs = await SharedPreferences.getInstance();
     final savedLang = prefs.getString('saved_language');
@@ -61,27 +120,35 @@ class AuthProvider extends ChangeNotifier {
 
     try {
       final data = await _service.getProfileById(savedUserId);
+      final backendLang = _backendLocaleToLanguage(data['locale'] as String?);
+      selectedLanguage = backendLang;
+      final backendPhone = (data['phone'] as String? ?? '').trim();
+      final finalPhone = backendPhone.isNotEmpty ? backendPhone : (savedPhone ?? '');
       profile = ProfileModel(
         userId: data['userId'] as String,
-        phone: data['phone'] as String? ?? savedPhone ?? '',
+        phone: finalPhone,
         locale: data['locale'] as String? ?? locale,
-        requestedRole: data['requestedRole'] as String? ?? 'patient',
-        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['patient']),
-        isApproved: data['isApproved'] as bool? ?? true,
+        requestedRole: data['requestedRole'] as String? ?? 'Patient',
+        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['Patient']),
+        isApproved: data['isApproved'] as bool? ?? false,
       );
       phone = profile!.phone;
     } catch (e) {
-      // FIX - getMe Fail Aina - Saved Session ni - Delete Cheyyaku - Local tho - Continue Cheyyi
-      debugPrint('Restore - getMe Fail - Local Session tho Continue: $e');
-      profile = ProfileModel(
-        userId: savedUserId,
-        phone: savedPhone ?? '',
-        locale: locale,
-        requestedRole: 'patient',
-        effectiveRoles: ['patient'],
-        isApproved: true,
-      );
-      phone = profile!.phone;
+      // FIX - Review Comment - getMe fail ayithe Local Prefs matrame kaadhu - Supabase Session kuda Revoke cheyyi
+      // Lekapothe stale authenticated session active ga untundhi
+      debugPrint('Restore failed, revoking stale session: $e');
+      try {
+        await _service.signOut(savedUserId);
+      } catch (_) {
+        // Revoke fail ayina kuda Local clear cheyyali - Session already invalid kabatti
+      }
+      await prefs.remove('saved_phone');
+      await prefs.remove('saved_user_id');
+      await prefs.remove('pending_phone');
+      await prefs.remove('saved_role');
+      await prefs.remove('auth_token');
+      profile = null;
+      phone = null;
     }
     notifyListeners();
   }
@@ -129,7 +196,7 @@ class AuthProvider extends ChangeNotifier {
       } else if (err == 'SERVICE_UNAVAILABLE') {
         error = t('service_unavailable');
       } else {
-        error = err;
+        error = _cleanBackendError(err);
       }
       notifyListeners();
       return false;
@@ -155,15 +222,14 @@ class AuthProvider extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      // Backend verifyOtp Function - verify chesindhi - No hardcoded OTP
       final data = await _service.verifyOtp(phoneNumber, otp);
       profile = ProfileModel(
         userId: data['userId'] as String,
         phone: data['phone'] as String,
         locale: data['locale'] as String? ?? locale,
-        requestedRole: data['requestedRole'] as String? ?? 'patient',
-        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['patient']),
-        isApproved: data['isApproved'] as bool? ?? true,
+        requestedRole: data['requestedRole'] as String? ?? 'Patient',
+        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['Patient']),
+        isApproved: data['isApproved'] as bool? ?? false,
       );
       phone = AuthService.normalizePhone(phoneNumber);
       final prefs = await SharedPreferences.getInstance();
@@ -175,50 +241,54 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      // FIX - Nijamaina Backend Error ni - Daachaku - Screen lo - Chupinchu
-      final msg = e.toString().replaceAll('Exception: ', '');
-      debugPrint('VERIFY FAILED - REAL BACKEND ERROR: [$msg]');
-      if (msg.contains('expired') || msg.contains('Expired')) {
-        error = t('expired');
-      } else {
-        error = msg;
-      }
+      final msg = _cleanBackendError(e);
+      debugPrint('VERIFY FAILED - REAL BACKEND ERROR: [$msg] - RAW: [$e]');
+      error = msg;
       isLoading = false;
       notifyListeners();
       return false;
     }
   }
 
-  // FIX - requestRole - Backend Fail Aina - Retry Chupinchaku - Local ga Save Chesi Home ki Pampu
   Future<bool> requestRole(String role) async {
     if (profile == null) return false;
     try {
-      await _service.updatePreferences(userId: profile!.userId, requestedRole: role);
-      final fresh = await _service.getProfileById(profile!.userId);
+      error = null;
+      notifyListeners();
+
+      final userId = profile!.userId;
+      final oldPhone = profile!.phone;
+
+      await _service.getProfileById(userId);
+
+      await _service.updatePreferences(
+        userId: userId,
+        locale: selectedLanguage,
+        requestedRole: role,
+      );
+
+      final fresh = await _service.getProfileById(userId);
+
+      final backendPhone = (fresh['phone'] as String? ?? '').trim();
+      final finalPhone = backendPhone.isNotEmpty ? backendPhone : oldPhone;
+
       profile = ProfileModel(
         userId: fresh['userId'] as String,
-        phone: profile!.phone,
+        phone: finalPhone,
         locale: fresh['locale'] as String? ?? profile!.locale,
         requestedRole: fresh['requestedRole'] as String? ?? role,
         effectiveRoles: List<String>.from(fresh['effectiveRoles'] ?? profile!.effectiveRoles),
         isApproved: fresh['isApproved'] as bool? ?? profile!.isApproved,
       );
-      notifyListeners();
-      return true;
-    } catch (e) {
-      debugPrint('requestRole - Backend Fail - Local ga Save Chesthunam: $e');
-      profile = ProfileModel(
-        userId: profile!.userId,
-        phone: profile!.phone,
-        locale: profile!.locale,
-        requestedRole: role,
-        effectiveRoles: ['patient'],
-        isApproved: true,
-      );
-      // error ni - Clear Cheyyi - Retry - Chupinchaku
+      phone = profile!.phone;
       error = null;
       notifyListeners();
-      return true;
+      return profile!.isApproved;
+    } catch (e) {
+      debugPrint('requestRole failed: $e');
+      error = _cleanBackendError(e);
+      notifyListeners();
+      return false;
     }
   }
 
@@ -227,18 +297,22 @@ class AuthProvider extends ChangeNotifier {
     await prefs.setString('saved_language', selectedLanguage);
     if (profile != null) {
       try {
-        await _service.updatePreferences(userId: profile!.userId, locale: locale);
+        await _service.updatePreferences(userId: profile!.userId, locale: selectedLanguage);
       } catch (e) {
         debugPrint('Save locale failed: $e');
       }
     }
   }
 
+  // FIX - Review Comment - signOut fail ayithe return false + Local clear cheyyaku
+  // Fail-open / Fail-closed: Fail-closed - Session revoke avvaledhu ante local kuda clear cheyyaku - Consistent state
   Future<bool> signOut() async {
     try {
       await _service.signOut(profile?.userId);
     } catch (e) {
-      debugPrint('SignOut service failed: $e');
+      debugPrint('SignOut service failed - Session Not Revoked: $e');
+      error = _cleanBackendError(e);
+      notifyListeners();
       return false;
     }
     final prefs = await SharedPreferences.getInstance();
@@ -246,6 +320,8 @@ class AuthProvider extends ChangeNotifier {
     await prefs.remove('saved_phone');
     await prefs.remove('saved_user_id');
     await prefs.remove('pending_phone');
+    await prefs.remove('saved_role');
+    await prefs.remove('auth_token');
     await prefs.setString('saved_language', lang);
     profile = null;
     phone = null;
