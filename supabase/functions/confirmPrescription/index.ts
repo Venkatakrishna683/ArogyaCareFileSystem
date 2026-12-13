@@ -20,13 +20,16 @@ serve(async (req) => {
     const patientId = String(body.patientId || body.patient_id || "");
     const normalizedId = body.normalizedPrescriptionId ? String(body.normalizedPrescriptionId).trim().toUpperCase() : "";
     const imageHash = String(body.imageHash || body.image_hash || "");
+    // FIX 2 - Caller must be Patient himself - Vere Patient Kosam Vaddu!
     if (!patientId) return new Response(JSON.stringify({ error: "patientId required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (callerId !== patientId) return new Response(JSON.stringify({ error: "Not Found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     if (!imageHash) return new Response(JSON.stringify({ error: "imageHash required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     if (requestId) {
       const checkReq = await fetch(baseUrl + "/rest/v1/request_outcomes?request_id=eq." + encodeURIComponent(requestId) + "&select=*", { headers: { apikey: apikeyHeader, Authorization: authHeader } });
       const reqRows = await checkReq.json();
       if (Array.isArray(reqRows) && reqRows.length > 0) {
-        if (reqRows[0].patient_id !== patientId) return new Response(JSON.stringify({ error: "Not Found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        // FIX 4 - Actor + Patient Rendu Match Avvali!
+        if (reqRows[0].actor_id !== callerId || reqRows[0].patient_id !== patientId) return new Response(JSON.stringify({ error: "Not Found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         return new Response(JSON.stringify(reqRows[0].response), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
     }
@@ -37,7 +40,8 @@ serve(async (req) => {
     if (Array.isArray(dupRows) && dupRows.length > 0) {
       const orig = dupRows[0];
       const dupResponse = { error: "DUPLICATE_PRESCRIPTION", message: "Same prescription already exists", existingPrescriptionId: orig.prescription_id, originalUploadedAt: orig.original_uploaded_at };
-      if (requestId) await fetch(baseUrl + "/rest/v1/request_outcomes", { method: "POST", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, patient_id: patientId, prescription_id: orig.prescription_id, response: dupResponse }) });
+      // FIX 3 - actor_id Add Chesam!
+      if (requestId) await fetch(baseUrl + "/rest/v1/request_outcomes", { method: "POST", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, actor_id: callerId, patient_id: patientId, prescription_id: orig.prescription_id, response: dupResponse }) });
       return new Response(JSON.stringify(dupResponse), { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     const insertRes = await fetch(baseUrl + "/rest/v1/prescriptions", { method: "POST", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify({ patient_id: patientId, uploader_id: callerId, normalized_prescription_id: normalizedId || null, image_hash: imageHash, status: "Active" }) });
@@ -50,7 +54,11 @@ serve(async (req) => {
     }
     const created = insRows[0];
     const successResponse = { success: true, prescriptionId: created.prescription_id, patientId: created.patient_id, originalUploadedAt: created.original_uploaded_at, status: "Active" };
-    if (requestId) await fetch(baseUrl + "/rest/v1/request_outcomes", { method: "POST", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, patient_id: patientId, prescription_id: created.prescription_id, response: successResponse }) });
+    // FIX 3 + FIX 5 - actor_id + Fail Log!
+    if (requestId) {
+      const outcomeRes = await fetch(baseUrl + "/rest/v1/request_outcomes", { method: "POST", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, actor_id: callerId, patient_id: patientId, prescription_id: created.prescription_id, response: successResponse }) });
+      if (!outcomeRes.ok) console.log("Outcome write failed - Retry may return 409");
+    }
     return new Response(JSON.stringify(successResponse), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e) {
     return new Response(JSON.stringify({ error: "CRASH", detail: String(e) }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
