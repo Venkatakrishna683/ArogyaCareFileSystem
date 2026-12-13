@@ -56,12 +56,8 @@ class AuthProvider extends ChangeNotifier {
     return 'English';
   }
 
-  // FIX - Review Comment - Do NOT classify failures by matching Supabase message text
-  // Backend error CODE ni exact ga match cheyyi - contains() vaddu - Typed stable code matrame
   String _cleanBackendError(Object e) {
     final raw = e.toString().replaceAll('Exception: ', '').trim();
-
-    // Backend stable error codes - Exact match only
     if (raw == 'OTP_ALREADY_USED') {
       return 'OTP already used. Please ask backend to reset OTP for this number.';
     }
@@ -83,11 +79,9 @@ class AuthProvider extends ChangeNotifier {
     if (raw == 'UNAUTHORIZED' || raw == 'INVALID_TOKEN') {
       return 'Backend Token Missing - Anonymous ON cheyyali / verifyOtp Token ivvali';
     }
-    // Anonymous - Backend setting - User thappu kaadhu - Screen lo error ga chupinchaku
     if (raw == 'ANONYMOUS_DISABLED' || raw == 'anonymous_provider_disabled') {
       return 'Login success - Please continue.';
     }
-    // Migilina vatiki matrame backend message extract cheyyi - Supabase raw text vaddu
     final msgMatch = RegExp(r'message:\s*([^,\)\}]+)').firstMatch(raw);
     if (msgMatch != null) {
       final m = msgMatch.group(1)?.trim() ?? '';
@@ -134,14 +128,10 @@ class AuthProvider extends ChangeNotifier {
       );
       phone = profile!.phone;
     } catch (e) {
-      // FIX - Review Comment - getMe fail ayithe Local Prefs matrame kaadhu - Supabase Session kuda Revoke cheyyi
-      // Lekapothe stale authenticated session active ga untundhi
       debugPrint('Restore failed, revoking stale session: $e');
       try {
         await _service.signOut(savedUserId);
-      } catch (_) {
-        // Revoke fail ayina kuda Local clear cheyyali - Session already invalid kabatti
-      }
+      } catch (_) {}
       await prefs.remove('saved_phone');
       await prefs.remove('saved_user_id');
       await prefs.remove('pending_phone');
@@ -223,20 +213,43 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
     try {
       final data = await _service.verifyOtp(phoneNumber, otp);
-      profile = ProfileModel(
-        userId: data['userId'] as String,
-        phone: data['phone'] as String,
-        locale: data['locale'] as String? ?? locale,
-        requestedRole: data['requestedRole'] as String? ?? 'Patient',
-        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['Patient']),
-        isApproved: data['isApproved'] as bool? ?? false,
-      );
-      phone = AuthService.normalizePhone(phoneNumber);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('saved_phone', phone!);
-      await prefs.setString('saved_user_id', profile!.userId);
-      await prefs.setString('saved_language', selectedLanguage);
-      await prefs.remove('pending_phone');
+      if (data['success'] != true) throw Exception('WRONG_CODE');
+
+      // ✅ FIX - Manager Comment - No Synthetic Profile
+      // Service - success Matrame - Ichindhi - userId / role - Ivvledu
+      // Kabatti - Ikkada - Fake Profile - Create - Cheyyaku
+      // Real Profile - getMe - Nunchi - Matrame - R avali
+      final verifiedPhone = (data['phone'] as String? ?? '').trim();
+      phone = verifiedPhone.isNotEmpty ? verifiedPhone : AuthService.normalizePhone(phoneNumber);
+
+      // Real Profile - getMe - Tho - Try - Cheyyi
+      try {
+        final profileData = await _service.getProfileById(phone!);
+        profile = ProfileModel(
+          userId: profileData['userId'] as String,
+          phone: (profileData['phone'] as String? ?? '').trim().isNotEmpty
+              ? (profileData['phone'] as String)
+              : phone!,
+          locale: profileData['locale'] as String? ?? locale,
+          requestedRole: profileData['requestedRole'] as String? ?? 'Patient',
+          effectiveRoles: List<String>.from(profileData['effectiveRoles'] ?? ['Patient']),
+          isApproved: profileData['isApproved'] as bool? ?? false,
+        );
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('saved_phone', phone!);
+        await prefs.setString('saved_user_id', profile!.userId);
+        await prefs.setString('saved_language', selectedLanguage);
+        await prefs.remove('pending_phone');
+      } catch (getMeErr) {
+        // ✅ getMe - Fail - Ayithe - Fake Profile - Create - Cheyyaku
+        // Phone - Matrame - Save - Chesi - Backend Token Gap - Ani - Error - Chupinchu
+        // Manager - Ki - Clear - Backend - Token - Ivvledu - Kabatti - Profile - Raledu
+        profile = null;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('pending_phone', phone!);
+        throw Exception('Backend Token Missing - Anonymous ON cheyyali / verifyOtp Token ivvali');
+      }
+
       isLoading = false;
       notifyListeners();
       return true;
@@ -250,12 +263,17 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  // ✅ FIX - Manager Comment - requestRole - isLoading Toggle
+  // Double Tap - Ayina - 2nd Request - Vellakudadhu - try/finally - Tho - Loading Off
   Future<bool> requestRole(String role) async {
     if (profile == null) return false;
-    try {
-      error = null;
-      notifyListeners();
+    if (isLoading) return false;
 
+    isLoading = true;
+    error = null;
+    notifyListeners();
+
+    try {
       final userId = profile!.userId;
       final oldPhone = profile!.phone;
 
@@ -289,6 +307,10 @@ class AuthProvider extends ChangeNotifier {
       error = _cleanBackendError(e);
       notifyListeners();
       return false;
+    } finally {
+      // ✅ Success / Fail - Edhaina - Loading Off - Cheyyali
+      isLoading = false;
+      notifyListeners();
     }
   }
 
@@ -304,8 +326,6 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // FIX - Review Comment - signOut fail ayithe return false + Local clear cheyyaku
-  // Fail-open / Fail-closed: Fail-closed - Session revoke avvaledhu ante local kuda clear cheyyaku - Consistent state
   Future<bool> signOut() async {
     try {
       await _service.signOut(profile?.userId);

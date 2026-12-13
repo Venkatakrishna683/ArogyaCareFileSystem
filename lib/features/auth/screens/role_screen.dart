@@ -44,7 +44,6 @@ class RoleScreen extends StatelessWidget {
             ),
             const SizedBox(height: 20),
 
-            // FIX - Backend Error vasthe - Ikkada chupinchu - SnackBar lo kaadhu - Screen lone undu
             if (p.error != null && p.error!.isNotEmpty)
               Container(
                 width: double.infinity,
@@ -60,7 +59,9 @@ class RoleScreen extends StatelessWidget {
 
             // Role Cards - 3 Cards
             ...roles.map((r) {
-              // FIX - Double Tap aapu - isLoading true ayithe tap cheyyakudadhu
+              // ✅ FIX - Manager Comment 3 - Guard Ippudu Work Avthundhi
+              // Provider requestRole() - Lo isLoading = true - Chesthundhi - Kabatti
+              // Ikkada isLoading true ayithe onTap = null - Double Tap Aagipothundhi
               final isLoading = p.isLoading;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -68,28 +69,18 @@ class RoleScreen extends StatelessWidget {
                   onTap: isLoading
                       ? null
                       : () async {
-                          // STEP 4 FIX - requestRole bool ni check cheyyi - p.error ni kaadu
-                          // Server success ayithe matrame Home ki - Fail ayithe Role Screen lone undu
                           final ok = await p.requestRole(r['key'] as String);
                           if (!context.mounted) return;
-
-                          // FIX - ok == true ante Backend approved=true - Home ki vellu
                           if (ok) {
                             context.go('/home');
                             return;
                           }
-
-                          // FIX - ok == false + error == null ante Backend success kani approved=false
-                          // Ante Doctor / Pharmacy - Approval Pending - Error kaadhu - SnackBar vaddu
                           if (p.error == null || p.error!.isEmpty) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(content: Text(p.t('pending'))),
                             );
                             return;
                           }
-
-                          // FIX - ok == false + error undhi ante Real Backend Error - 401 / 404 / Invalid role
-                          // Role Screen lone undu - SnackBar lo error chupinchu
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(content: Text(p.error ?? p.t('retry'))),
                           );
@@ -130,7 +121,6 @@ class RoleScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                        // FIX - Loading ayithe spinner chupinchu - Chevron vaddu - Double tap ardham avthundhi
                         if (isLoading)
                           const SizedBox(
                             width: 20,
@@ -148,9 +138,6 @@ class RoleScreen extends StatelessWidget {
 
             const Spacer(),
 
-            // Pending banner - Server profile nundi matrame - Supabase getMe nundi vachina isApproved
-            // Frontend lo local ga force cheyyam - AuthProvider lo getMe nundi fresh profile vasthadhi
-            // FIX - requestedRole ni lowercase tho compare cheyyi - Backend "Patient" Capital isthundhi
             if (isPending)
               Container(
                 width: double.infinity,

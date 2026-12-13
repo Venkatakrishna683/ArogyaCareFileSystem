@@ -112,16 +112,16 @@ class AuthService {
       throw Exception(err);
     }
     if (map['success'] == true) {
-      // CORRECT - OTP Success ayithe chalu - Anonymous kosam wait cheyyaku - Throw cheyyaku
-      // Anonymous OFF unna kuda OTP Pass avvali - Session getMe daggara malli try avthundhi
+      // ✅ FIX - Manager Comment - No Synthetic Profile
+      // Backend - success Matrame - Ichindhi - userId / role / token - Ivvledu
+      // Kabatti - Manam - Fake - userId / role - Create - Cheyyakudadhu
+      // Real - Identity - getMe - Nunchi - Matrame - Vasthundhi
       await _ensureSupabaseSession();
       return {
-        'userId': p10,
+        'success': true,
         'phone': phone,
-        'locale': 'en',
-        'requestedRole': 'Patient',
-        'effectiveRoles': ['Patient'],
-        'isApproved': false,
+        'authenticated': false,
+        'needsProfile': true,
       };
     }
     if (map['message'] != null && map['success'] == false) {
