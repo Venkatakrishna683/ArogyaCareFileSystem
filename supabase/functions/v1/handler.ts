@@ -1,7 +1,11 @@
 const bucket = "prescription-images-v1";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Config = { url?: string; anonKey?: string; serviceKey?: string; allowedOrigins?: string; corsMode?: string };
+type Config = {
+  url?: string; anonKey?: string; serviceKey?: string; writerKey?: string;
+  allowedOrigins?: string; corsMode?: string;
+  functionSlug?: string;
+};
 
 const corsHeaders = "authorization, apikey, content-type, idempotency-key";
 
@@ -115,6 +119,8 @@ function corsOrigin(value: string, development: boolean): string | null {
 }
 
 export function createHandler(config: Config, http: typeof fetch = fetch, decode?: DecodeImage) {
+  const runtimePrefix = "/" + (config.functionSlug ?? "v1") + "/";
+  const gatewayPrefix = "/functions/v1" + runtimePrefix;
   const mode = config.corsMode ?? "production";
   if (mode !== "production" && mode !== "development") throw new Error("Invalid KAN7_CORS_MODE");
   const development = mode === "development";
@@ -140,8 +146,14 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
   async function handle(request: Request, allowedOrigin: string | null): Promise<Response> {
     let validatingUpload = false;
     try {
-      // Supabase routes /functions/v1/v1/... to the Edge Function named v1.
-      const path = new URL(request.url).pathname.replace(/^\/functions\/v1(?=\/v1\/)/, "");
+      const pathname = new URL(request.url).pathname;
+      // The hosted runtime keeps the function slug and strips /functions/v1.
+      const runtimePath = pathname.startsWith(gatewayPrefix)
+        ? pathname.slice("/functions/v1".length)
+        : pathname;
+      const path = runtimePath.startsWith(runtimePrefix)
+        ? "/v1/" + runtimePath.slice(runtimePrefix.length)
+        : runtimePath;
       const create = /^\/v1\/patients\/([^/]+)\/drafts$/.exec(path);
       const draft = /^\/v1\/drafts\/([^/]+)(\/(?:confirm|image|review))?$/.exec(path);
       if (!create && !draft) throw new RequestError(404, "Route not found");
@@ -202,30 +214,38 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
       if (requestKey !== null && !/^[A-Za-z0-9._:-]{1,128}$/.test(requestKey)) {
         throw new RequestError(400, "Invalid Idempotency-Key");
       }
-      const keyedWrite = (operation: string, payload: unknown) =>
-        http(rest + "/rpc/prescription_write_v3", {
+      const write = async (operation: string, payload: unknown) => {
+        const hexKey = config.writerKey;
+        if (!hexKey || !/^[0-9a-f]{64}$/.test(hexKey)) {
+          throw new RequestError(503, "Write authorization unavailable");
+        }
+        const key = await crypto.subtle.importKey(
+          "raw", Uint8Array.from(hexKey.match(/../g)!, (pair) => parseInt(pair, 16)),
+          { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+        );
+        const message = JSON.stringify({
+          aud: "kan7-write-v1", actor, issued_at: Math.floor(Date.now() / 1000), operation, key: requestKey, payload,
+        });
+        const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+        const result = await http(rest + "/rpc/kan7_write", {
           method: "POST",
           headers: serverHeaders,
           body: JSON.stringify({
-            p_actor_id: actor, p_operation: operation, p_request_key: requestKey, p_payload: payload,
+            p_request: message,
+            p_signature: Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join(""),
           }),
         });
+        if (result.status === 503) throw new RequestError(503, "Write authorization unavailable");
+        return result;
+      };
       if (create) {
         if (id !== actor) throw new RequestError(403, "V1 supports self-uploads only");
-        if (requestKey !== null) {
-          const result = await keyedWrite("create", { patient_id: id });
-          if (result.status === 409) throw new RequestError(409, "Idempotency key conflict");
-          if (!result.ok) throw new RequestError(502, "Draft creation failed");
-          return json({ ...await result.json(), image_bucket: bucket }, 201);
-        }
-        const result = await http(rest + "/prescription_drafts", {
-          method: "POST",
-          headers: { ...serverHeaders, Prefer: "return=representation" },
-          body: JSON.stringify({ patient_id: id, uploader_id: actor }),
-        });
+        const result = requestKey === null
+          ? await write("create_unkeyed", { draft_id: crypto.randomUUID() })
+          : await write("create", { patient_id: id });
+        if (result.status === 409) throw new RequestError(409, "Idempotency key conflict");
         if (!result.ok) throw new RequestError(502, "Draft creation failed");
-        const [saved] = await result.json();
-        return json({ ...saved, image_bucket: bucket }, 201);
+        return json({ ...await result.json(), image_bucket: bucket }, 201);
       }
 
       const actorDraft = async () => {
@@ -285,12 +305,8 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
       }
       if (editing || reviewing) {
         const saved = editing ? draftDetails(body) : null;
-        const response = await http(rest + "/rpc/change_prescription_draft_v3", {
-          method: "POST", headers: serverHeaders,
-          body: JSON.stringify({
-            p_actor_id: actor, p_draft_id: id, p_version: version, p_review: reviewing,
-            p_details: saved?.details ?? null, p_medicines: saved?.medicines ?? null,
-          }),
+        const response = await write(reviewing ? "review" : "edit", {
+          draft_id: id, version, details: saved?.details ?? null, medicines: saved?.medicines ?? null,
         });
         if (response.status === 404) throw new RequestError(404, "Draft not found");
         if (response.status === 409) throw new RequestError(409, "Draft changed or already confirmed");
@@ -317,7 +333,7 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
         }
         imageProof = { etag, size: media.bytes.length, mime: media.mime };
       }
-      const result = await keyedWrite("confirm", { draft_id: id, version, image_proof: imageProof });
+      const result = await write("confirm", { draft_id: id, version, image_proof: imageProof });
       if (result.status === 404 || result.status === 409) {
         const error = await result.json();
         if (error.code === "PT404") throw new RequestError(404, "Draft not found");

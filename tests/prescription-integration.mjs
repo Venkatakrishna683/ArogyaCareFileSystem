@@ -32,7 +32,9 @@ const cloud = process.argv.includes('--isolated-kan7');
 const base = cloud ? 'https://amnjhasquvkascwdjkqf.supabase.co' : 'http://127.0.0.1:54321';
 const target = cloud ? 'Isolated project amnjhasquvkascwdjkqf' : 'Local Supabase';
 const keyName = cloud ? 'KAN7_ISOLATED_PUBLIC_KEY' : 'KAN7_LOCAL_ANON_KEY';
-const edge = '/functions/v1/v1';
+const isolatedWriter = process.argv.includes('--isolated-writer');
+if (isolatedWriter && !cloud) throw new Error('--isolated-writer requires --isolated-kan7');
+const edge = isolatedWriter ? '/functions/v1/kan7-signed-writer' : '/functions/v1/v1';
 const bucket = 'prescription-images-v1';
 const details = {
   doctor_name: 'Synthetic Doctor',
@@ -550,6 +552,15 @@ try {
         }
       });
       await step('Deny direct confirmation as an authenticated patient', async () => {
+        expectStatus(await request('/rest/v1/rpc/kan7_write', {
+          method: 'POST', token: owner.token, body: {
+            p_request: JSON.stringify({
+              aud: 'kan7-write-v1', actor: owner.id, issued_at: Math.floor(Date.now() / 1000),
+              operation: 'confirm', key: runId + '-bypass', payload: { draft_id: draft.id, version: draft.version },
+            }),
+            p_signature: '0'.repeat(64),
+          },
+        }), [401, 403, 404]);
         expectStatus(await request('/rest/v1/rpc/prescription_write_v3', {
           method: 'POST', token: owner.token, body: {
             p_actor_id: owner.id, p_operation: 'confirm', p_request_key: runId + '-bypass',

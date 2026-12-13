@@ -1,6 +1,7 @@
 // Local synthetic HTTP fixtures. Run with Node 24 or later:
 // node --test tests/prescription-api.test.mjs
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test from "node:test";
 import { pngAtSize } from "./prescription-image-fixture.mjs";
 import { dropConfirmationResponse } from "./prescription-dropped-response.mjs";
@@ -13,6 +14,7 @@ const userId = "cc000000-0000-4000-8000-000000000001";
 const otherUserId = "cc000000-0000-4000-8000-000000000002";
 const draftId = "dd000000-0000-4000-8000-000000000001";
 const token = "synthetic-user-token";
+const writerKey = "ab".repeat(32);
 const draft = {
   id: draftId,
   patient_id: userId,
@@ -21,12 +23,13 @@ const draft = {
   status: "draft",
 };
 
-function fakeService(replies = [], decode, allowedOrigins, corsMode) {
+function fakeService(replies = [], decode, allowedOrigins, corsMode, signingKey = writerKey) {
   const calls = [];
   const handler = createHandler({
     url: "https://fixture.invalid",
     anonKey: "synthetic-public-key",
     serviceKey: "synthetic-server-key",
+    writerKey: signingKey,
     allowedOrigins,
     corsMode,
   }, async (url, options) => {
@@ -36,6 +39,15 @@ function fakeService(replies = [], decode, allowedOrigins, corsMode) {
     return Response.json(data, { status });
   }, decode);
   return { handler, calls };
+}
+
+function signedWrite(body) {
+  const { p_request, p_signature } = JSON.parse(body);
+  assert.equal(p_signature, createHmac("sha256", Buffer.from(writerKey, "hex")).update(p_request).digest("hex"));
+  const { issued_at, aud, ...write } = JSON.parse(p_request);
+  assert.equal(aud, "kan7-write-v1");
+  assert.ok(Math.abs(Math.floor(Date.now() / 1000) - issued_at) <= 2);
+  return write;
 }
 
 function request(path, method, { body, auth = token, key } = {}) {
@@ -49,6 +61,23 @@ function request(path, method, { body, auth = token, key } = {}) {
 
 const user = { id: userId, role: "authenticated", is_anonymous: false };
 const createPath = "/v1/patients/" + userId + "/drafts";
+
+test("routes experimental draft creation at the gateway and hosted runtime paths", async () => {
+  const slug = "kan7-signed-writer";
+  const origin = "https://kan7.example.test";
+  const handler = createHandler({ functionSlug: slug, allowedOrigins: origin }, async () => {
+    assert.fail("Preflight must not call Auth or PostgreSQL");
+  });
+  const preflight = (path) => handler(new Request("https://fixture.invalid" + path, {
+    method: "OPTIONS",
+    headers: { Origin: origin, "Access-Control-Request-Method": "POST" },
+  }));
+  const draftPath = createPath.slice("/v1".length);
+  assert.equal((await preflight("/functions/v1/" + slug + draftPath)).status, 204);
+  assert.equal((await preflight("/" + slug + draftPath)).status, 204);
+  assert.equal((await preflight("/functions/v1/" + slug + "/v1" + draftPath)).status, 404);
+  assert.equal((await preflight("/" + slug + "/v1" + draftPath)).status, 404);
+});
 
 test("allows configured browser preflight without relaxing authorization", async () => {
   const origin = "https://kan7.example.test";
@@ -120,9 +149,12 @@ test("Postman export template contains no credentials and auth headers use Local
   const environment = JSON.parse(await readFile(new URL("kan-7.postman_environment.json", directory), "utf8"));
   for (const variable of environment.values) {
     assert(!/(password|token|secret|key)/i.test(variable.key) || variable.value === "" && /^(create|confirm)_key$/.test(variable.key));
-    assert(variable.key === "base_url" || variable.value === "");
+    if (variable.key === "base_url") assert.equal(variable.value, "https://amnjhasquvkascwdjkqf.supabase.co");
+    else if (variable.key === "function_slug") assert.equal(variable.value, "kan7-signed-writer");
+    else assert.equal(variable.value, "");
   }
-  const requests = JSON.parse(source).item.flatMap((folder) => folder.item);
+  const collection = JSON.parse(source);
+  const requests = collection.item.flatMap((folder) => folder.item);
   for (const item of requests) {
     for (const header of item.request.header) {
       if (header.key.toLowerCase() === "apikey") assert.equal(header.value, "{{vault:kan7-public-key}}");
@@ -133,6 +165,16 @@ test("Postman export template contains no credentials and auth headers use Local
   }
   assert.match(source, /await pm\.vault\.set\('kan7-owner-token'/);
   assert.match(source, /await pm\.vault\.set\('kan7-other-token'/);
+  const guard = new Function("pm", collection.event.find((event) => event.listen === "prerequest").script.exec.join("\n"));
+  const checkTarget = (url) => guard({
+    variables: { replaceIn: (value) => value },
+    request: { url },
+    execution: { skipRequest: () => {} },
+  });
+  const target = "https://amnjhasquvkascwdjkqf.supabase.co";
+  assert.doesNotThrow(() => checkTarget(target + "/functions/v1/kan7-signed-writer/drafts/test"));
+  assert.throws(() => checkTarget(target + "/functions/v1/unrecognized/drafts/test"), /recognized isolated/);
+  assert.throws(() => checkTarget("https://fixture.invalid/functions/v1/kan7-signed-writer/drafts/test"), /isolated KAN-7/);
 });
 
 test("confirmation retry succeeds after a client socket loses the first committed response", async () => {
@@ -154,6 +196,8 @@ test("report diagnostics allowlist public errors and omit unexpected response fi
   assert.equal(evidenceRoute("/storage/v1/object/authenticated/sensitive-name/path?token=secret"),
     "/storage/v1/object/authenticated/{bucket}/{object}");
   assert.equal(evidenceRoute("/rest/v1/prescriptions?name=private"), "/rest/v1/prescriptions");
+  assert.equal(evidenceRoute("/functions/v1/kan7-signed-writer/drafts/private/confirm"),
+    "/functions/v1/kan7-signed-writer/drafts/{id}/confirm");
   assert.equal(evidenceRoute("/unrecognized/private"), "{route omitted}");
 });
 const readPath = "/v1/drafts/" + draftId;
@@ -166,7 +210,7 @@ test("staging and confirmation enforce exact byte boundaries and pass Storage pr
       const paths = [];
       const oversized = size > 5242880;
       const handler = createHandler({
-        url: "https://fixture.invalid", anonKey: "test", serviceKey: "test",
+        url: "https://fixture.invalid", anonKey: "test", serviceKey: "test", writerKey,
       }, async (url, options) => {
         const path = new URL(url).pathname;
         paths.push(path);
@@ -179,8 +223,8 @@ test("staging and confirmation enforce exact byte boundaries and pass Storage pr
         }
         assert(!oversized, "Oversized image reached a write");
         if (confirm) {
-          assert.equal(path, "/rest/v1/rpc/prescription_write_v3");
-          assert.deepEqual(JSON.parse(options.body).p_payload.image_proof,
+          assert.equal(path, "/rest/v1/rpc/kan7_write");
+          assert.deepEqual(signedWrite(options.body).payload.image_proof,
             { etag: '"fixture"', size, mime: "image/png" });
         } else {
           assert.equal(options.body.length, size);
@@ -279,7 +323,7 @@ test("a mixed-patient draft cannot trigger a confirmation download", async () =>
 });
 
 test("creates a draft and returns the private bucket and reserved object path", async () => {
-  const { handler, calls } = fakeService([[user, 200], [[draft], 201]]);
+  const { handler, calls } = fakeService([[user, 200], [draft, 200]]);
   const result = await handler(request("/functions/v1" + createPath, "POST", {
     body: { uploader_id: otherUserId },
   }));
@@ -287,8 +331,16 @@ test("creates a draft and returns the private bucket and reserved object path", 
   assert.deepEqual(await result.json(), { ...draft, image_bucket: "prescription-images-v1" });
   assert.equal(calls[0].path, "/auth/v1/user");
   assert.equal(calls[0].headers.Authorization, "Bearer " + token);
-  assert.equal(calls[1].path, "/rest/v1/prescription_drafts");
-  assert.deepEqual(JSON.parse(calls[1].body), { patient_id: userId, uploader_id: userId });
+  assert.equal(calls[1].path, "/rest/v1/rpc/kan7_write");
+  const { payload, ...write } = signedWrite(calls[1].body);
+  assert.deepEqual(write, { actor: userId, operation: "create_unkeyed", key: null });
+  assert.match(payload.draft_id, /^[a-f0-9-]{36}$/);
+});
+
+test("writes fail closed when the Edge signing key is unavailable", async () => {
+  const { handler, calls } = fakeService([[user, 200]], undefined, undefined, undefined, "");
+  assert.equal((await handler(request(createPath, "POST"))).status, 503);
+  assert.equal(calls.length, 1);
 });
 
 test("reads with the caller's token and maps an invisible draft to 404", async () => {
@@ -316,17 +368,17 @@ test("passes validated draft edits to one RPC and preserves null and false", asy
   assert.equal(result.status, 200);
   assert.equal((await result.json()).status, "active");
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].path, "/rest/v1/rpc/change_prescription_draft_v3");
-  assert.deepEqual(JSON.parse(calls[1].body), {
-    p_draft_id: draftId,
-    p_actor_id: userId,
-    p_version: 1,
-    p_review: false,
-    p_details: { doctor_name: "Synthetic Doctor", hospital_name: null, issue_date: "2024-02-29" },
-    p_medicines: [{
-      name: "Synthetic Medicine", dose: null, duration_days: null,
-      frequency: null, morning: false, afternoon: null, night: null,
-    }],
+  assert.equal(calls[1].path, "/rest/v1/rpc/kan7_write");
+  assert.deepEqual(signedWrite(calls[1].body), {
+    actor: userId, operation: "edit", key: null,
+    payload: {
+      draft_id: draftId, version: 1,
+      details: { doctor_name: "Synthetic Doctor", hospital_name: null, issue_date: "2024-02-29" },
+      medicines: [{
+        name: "Synthetic Medicine", dose: null, duration_days: null,
+        frequency: null, morning: false, afternoon: null, night: null,
+      }],
+    },
   });
 });
 
@@ -419,12 +471,12 @@ test("keyed draft creation scopes an idempotency key to the authenticated actor"
   const incoming = request(createPath, "POST");
   incoming.headers.set("Idempotency-Key", "synthetic-create");
   assert.equal((await handler(incoming)).status, 201);
-  assert.equal(calls[1].path, "/rest/v1/rpc/prescription_write_v3");
-  assert.deepEqual(JSON.parse(calls[1].body), {
-    p_actor_id: userId,
-    p_operation: "create",
-    p_request_key: "synthetic-create",
-    p_payload: { patient_id: userId },
+  assert.equal(calls[1].path, "/rest/v1/rpc/kan7_write");
+  assert.deepEqual(signedWrite(calls[1].body), {
+    actor: userId,
+    operation: "create",
+    key: "synthetic-create",
+    payload: { patient_id: userId },
   });
 });
 
@@ -436,7 +488,7 @@ test("keyed confirmation reports a payload conflict", async () => {
   const result = await handler(incoming);
   assert.equal(result.status, 409);
   assert.equal((await result.json()).error, "Idempotency key conflict");
-  assert.equal(calls[2].path, "/rest/v1/rpc/prescription_write_v3");
+  assert.equal(calls[2].path, "/rest/v1/rpc/kan7_write");
 });
 
 test("a discarded confirmation response can be replayed with the identical write key", async () => {
@@ -452,7 +504,7 @@ test("a discarded confirmation response can be replayed with the identical write
   const replay = await send();
   assert.equal(replay.status, 200);
   assert.equal((await replay.json()).id, confirmed.id);
-  assert.equal(calls[2].body, calls[5].body);
+  assert.deepEqual(signedWrite(calls[2].body), signedWrite(calls[5].body));
 });
 
 test("rejects unreviewed or stale versions before downloading an image", async () => {

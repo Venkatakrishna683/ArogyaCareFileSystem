@@ -2,6 +2,8 @@
 
 ## Scope and integration contract
 
+KAN-7 release scope is the self-patient prescription lifecycle. The patient and uploader must both match the authenticated Supabase user. Delegated uploads, grant-based access and post-revocation image access belong to AC7 under [M1-09 / KAN-13](https://arogyafilesystem.atlassian.net/browse/KAN-13) and remain incomplete. Production clients need an access token from a genuine Supabase Auth session. M1-01/M1-02 own the Flutter phone OTP implementation and session handoff.
+
 KAN-7 runs on Supabase Auth, an Edge Function and PostgreSQL with a private Storage bucket. The deployed Edge Function slug is `v1`. Clients use `/functions/v1/v1/...`, a public project API key and an authenticated Supabase access token. The verified isolated deployment uses two preconfirmed synthetic users and password sign-in. The access token yields the canonical `auth.users.id` UUID. The current API supports self-uploads only, with separate patient and uploader columns that both reference Auth. No application profile, role selected in the UI, or caller-supplied identity can grant access.
 
 The feature branch includes recovered official main `91043af9c1266ce4f828730218cd0b42b0628841`, whose tree matches the pre-incident baseline. M1-01's `getMe` and `updatePreferences` validate the token over Auth and use a `public.users` profile keyed by the Auth ID as text. KAN-7 uses the underlying Auth UUID and has no FK to that profile table. The profile DDL and KAN-7 migrations name distinct tables. This is a source-level compatibility check, not a replay of the merged migration chain. The isolated project does not have the M1-01 profile/OTP tables installed.

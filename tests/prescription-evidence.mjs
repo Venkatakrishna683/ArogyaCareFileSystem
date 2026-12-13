@@ -20,12 +20,13 @@ export function evidenceRoute(path) {
     return route.split('/').slice(0, 5).join('/') + '/{bucket}/{object}';
   }
   if (route.startsWith('/storage/v1/object/')) return '/storage/v1/object/{bucket}/{object}';
-  if (/^\/functions\/v1\/v1\/patients\/[^/]+\/drafts$/.test(route)) {
-    return '/functions/v1/v1/patients/{id}/drafts';
+  const create = /^(\/functions\/v1\/(?:v1|kan7-signed-writer))\/patients\/[^/]+\/drafts$/.exec(route);
+  if (create) {
+    return create[1] + '/patients/{id}/drafts';
   }
-  const draft = /^\/functions\/v1\/v1\/drafts\/[^/]+(\/(?:review|confirm|image))?$/.exec(route);
-  if (draft) return '/functions/v1/v1/drafts/{id}' + (draft[1] ?? '');
+  const draft = /^(\/functions\/v1\/(?:v1|kan7-signed-writer))\/drafts\/[^/]+(\/(?:review|confirm|image))?$/.exec(route);
+  if (draft) return draft[1] + '/drafts/{id}' + (draft[2] ?? '');
   if (/^\/auth\/v1\/(?:signup|token|logout)$/.test(route) ||
-      /^\/rest\/v1\/(?:prescriptions|prescription_medicines|rpc\/prescription_write_v3)$/.test(route)) return route;
+      /^\/rest\/v1\/(?:prescriptions|prescription_medicines|rpc\/(?:kan7_write|prescription_write_v3))$/.test(route)) return route;
   return '{route omitted}';
 }
