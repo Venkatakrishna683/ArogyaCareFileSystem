@@ -63,78 +63,85 @@ class RoleScreen extends StatelessWidget {
               // Provider requestRole() - Lo isLoading = true - Chesthundhi - Kabatti
               // Ikkada isLoading true ayithe onTap = null - Double Tap Aagipothundhi
               final isLoading = p.isLoading;
+              final isSelected = currentRole == (r['key'] as String);
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: InkWell(
-                  onTap: isLoading
-                      ? null
-                      : () async {
-                          final ok = await p.requestRole(r['key'] as String);
-                          if (!context.mounted) return;
-                          if (ok) {
-                            context.go('/home');
-                            return;
-                          }
-                          if (p.error == null || p.error!.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(p.t('pending'))),
-                            );
-                            return;
-                          }
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(p.error ?? p.t('retry'))),
-                          );
-                        },
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE3F0EE),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFF0E9A8B).withOpacity(0.15)),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0E9A8B),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(r['icon'] as IconData, color: Colors.white, size: 28),
+                child: Opacity(
+                  opacity: isLoading ? 0.5 : 1.0,
+                  child: InkWell(
+                    onTap: isLoading
+                        ? null
+                        : () async {
+                            // ✅ FIX - requestRole success = error == null - isApproved kadhu
+                            // Pending ayina sare Home ki vellali - Home lo Pending banner chupistham
+                            // requestRole() lo error set ayithe matrame fail
+                            await p.requestRole(r['key'] as String);
+                            if (!context.mounted) return;
+                            if (p.error != null && p.error!.isNotEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(p.error!)),
+                              );
+                              return;
+                            }
+                            // ✅ Success - Approved ayina / Pending ayina - Home ke
+                            if (context.mounted) context.go('/home');
+                          },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: isSelected ? const Color(0xFFD6EDEA) : const Color(0xFFE3F0EE),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isSelected
+                              ? const Color(0xFF0E9A8B)
+                              : const Color(0xFF0E9A8B).withValues(alpha: 0.15),
+                          width: isSelected ? 2 : 1,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                p.t(r['key'] as String),
-                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0F2A44)),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                p.t(r['desc_key'] as String),
-                                style: const TextStyle(fontSize: 13, color: Colors.black54),
-                              ),
-                            ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0E9A8B),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(r['icon'] as IconData, color: Colors.white, size: 28),
                           ),
-                        ),
-                        if (isLoading)
-                          const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        else
-                          const Icon(Icons.chevron_right, color: Color(0xFF0E9A8B)),
-                      ],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  p.t(r['key'] as String),
+                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0F2A44)),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  p.t(r['desc_key'] as String),
+                                  style: const TextStyle(fontSize: 13, color: Colors.black54),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (isLoading)
+                            const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            const Icon(Icons.chevron_right, color: Color(0xFF0E9A8B)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               );
-            }).toList(),
+            }),
 
             const Spacer(),
 

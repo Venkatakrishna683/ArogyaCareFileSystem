@@ -1,20 +1,18 @@
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/profile_model.dart';
 import '../services/auth_service.dart';
 import '../../../core/l10n/app_strings.dart';
 
-// Frontend-only - Backend M1-01 - Task Prakaram - 3 Functions matrame
-// Request OTP - Custom - OTP Screen ki - Velthadhi Matrame - Twilio - Vadamu
-// Verify OTP - verifyOtp Function tho
-// Profile - getMe tho - Role - updatePreferences tho
+// Frontend-only - Backend M1-01 - 3 Functions matrame
 // No hardcoded auth codes / keys - Config via --dart-define only
 // BACKEND CONTRACT:
 // verifyOtp: { phone: "9876543210", otp: "123456" } -> { success: true } - Token Ivvadhu
 // getMe: Authorization Bearer Supabase JWT -> { userId, locale, requestedRole, effectiveRoles, approved, phone }
-// updatePreferences: Authorization Bearer JWT + { locale: "Telugu", requestedRole: "Patient" } - Capital P - Mundhu getMe kavali
+// updatePreferences: Authorization Bearer JWT + { locale: "Telugu", requestedRole: "Patient" }
 class AuthProvider extends ChangeNotifier {
   final _service = AuthService();
   bool isLoading = false;
@@ -56,46 +54,34 @@ class AuthProvider extends ChangeNotifier {
     return 'English';
   }
 
+  bool _parseApproved(Map data) {
+    if (data['isApproved'] is bool) return data['isApproved'] as bool;
+    if (data['approved'] is bool) return data['approved'] as bool;
+    if (data['is_approved'] is bool) return data['is_approved'] as bool;
+    return false;
+  }
+
   String _cleanBackendError(Object e) {
+    if (e is SocketException ||
+        e.toString().contains('SocketException') ||
+        e.toString().contains('Failed host lookup') ||
+        e.toString().contains('Network is unreachable') ||
+        e.toString().contains('Connection failed')) {
+      return t('offline');
+    }
     final raw = e.toString().replaceAll('Exception: ', '').trim();
-    if (raw == 'OTP_ALREADY_USED') {
-      return 'OTP already used. Please ask backend to reset OTP for this number.';
-    }
-    if (raw == 'USE_SUPABASE_AUTH') {
-      return 'This number needs Supabase Auth. Please use demo number for testing.';
-    }
-    if (raw == 'WRONG_CODE' || raw == 'INVALID_OTP' || raw == 'OTP_INVALID') {
-      return 'Wrong OTP. Please try again.';
-    }
-    if (raw == 'OTP_EXPIRED') {
-      return t('expired');
-    }
-    if (raw == 'INVALID_ROLE') {
-      return 'Invalid role. Please select a valid role.';
-    }
-    if (raw == 'INVALID_PROFILE_RESPONSE' || raw == 'PROFILE_NOT_FOUND') {
-      return 'Profile not found. Please login again.';
-    }
-    if (raw == 'UNAUTHORIZED' || raw == 'INVALID_TOKEN') {
-      return 'Backend Token Missing - Anonymous ON cheyyali / verifyOtp Token ivvali';
-    }
-    if (raw == 'ANONYMOUS_DISABLED' || raw == 'anonymous_provider_disabled') {
-      return 'Login success - Please continue.';
-    }
-    final msgMatch = RegExp(r'message:\s*([^,\)\}]+)').firstMatch(raw);
-    if (msgMatch != null) {
-      final m = msgMatch.group(1)?.trim() ?? '';
-      if (m.isNotEmpty && m != 'null') return m;
-    }
-    final errMatch = RegExp(r'error:\s*([^,\)\}]+)').firstMatch(raw);
-    if (errMatch != null) {
-      final m = errMatch.group(1)?.trim() ?? '';
-      if (m.isNotEmpty && m != 'null') return m;
-    }
-    if (raw.contains('FunctionsHttpException')) {
-      return 'Server error. Please try again.';
-    }
-    return raw;
+    if (raw == 'OTP_ALREADY_USED') return t('otp_already_used');
+    if (raw == 'USE_SUPABASE_AUTH') return t('token_missing');
+    if (raw == 'WRONG_CODE' || raw == 'INVALID_OTP' || raw == 'OTP_INVALID') return t('wrong_code');
+    if (raw == 'OTP_EXPIRED' || raw == 'EXPIRED') return t('expired');
+    if (raw == 'INVALID_ROLE') return t('invalid_role');
+    if (raw == 'INVALID_PROFILE_RESPONSE' || raw == 'PROFILE_NOT_FOUND') return t('profile_not_found');
+    if (raw == 'UNAUTHORIZED' || raw == 'INVALID_TOKEN') return t('token_missing');
+    if (raw == 'ANONYMOUS_DISABLED' || raw == 'anonymous_provider_disabled') return t('token_missing');
+    if (raw == 'LIMIT_REACHED') return t('limit');
+    if (raw == 'SERVICE_UNAVAILABLE') return t('service_unavailable');
+    if (raw.contains('FunctionsHttpException')) return t('service_unavailable');
+    return t('service_unavailable');
   }
 
   Future<void> restoreSession() async {
@@ -111,20 +97,20 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return;
     }
-
     try {
-      final data = await _service.getProfileById(savedUserId);
-      final backendLang = _backendLocaleToLanguage(data['locale'] as String?);
-      selectedLanguage = backendLang;
+      final data = await _service.getMe();
+      selectedLanguage = _backendLocaleToLanguage(data['locale'] as String?);
       final backendPhone = (data['phone'] as String? ?? '').trim();
       final finalPhone = backendPhone.isNotEmpty ? backendPhone : (savedPhone ?? '');
       profile = ProfileModel(
         userId: data['userId'] as String,
         phone: finalPhone,
         locale: data['locale'] as String? ?? locale,
-        requestedRole: data['requestedRole'] as String? ?? 'Patient',
-        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? ['Patient']),
-        isApproved: data['isApproved'] as bool? ?? false,
+        requestedRole: (data['requestedRole'] as String? ?? '').isNotEmpty
+            ? data['requestedRole'] as String
+            : 'Patient',
+        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? []),
+        isApproved: _parseApproved(data),
       );
       phone = profile!.phone;
     } catch (e) {
@@ -146,9 +132,7 @@ class AuthProvider extends ChangeNotifier {
   Future<void> restoreOtpState() async {
     final prefs = await SharedPreferences.getInstance();
     final pendingPhone = prefs.getString('pending_phone');
-    if (pendingPhone != null && profile == null) {
-      phone = pendingPhone;
-    }
+    if (pendingPhone != null && profile == null) phone = pendingPhone;
     final lastOtp = prefs.getInt('last_otp_time') ?? 0;
     final diff = DateTime.now().millisecondsSinceEpoch - lastOtp;
     if (diff < 30000) {
@@ -170,9 +154,15 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<bool> sendOtp(String phoneNumber) async {
+    if (isLoading) return false;
     isLoading = true;
     error = null;
     notifyListeners();
+    final normalized = AuthService.normalizePhone(phoneNumber);
+    final prefsEarly = await SharedPreferences.getInstance();
+    await prefsEarly.setString('pending_phone', normalized);
+    phone = normalized;
+
     final err = await _service.requestOtp(phoneNumber);
     isLoading = false;
     if (err != null) {
@@ -191,7 +181,7 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    phone = AuthService.normalizePhone(phoneNumber);
+    phone = normalized;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('last_otp_time', DateTime.now().millisecondsSinceEpoch);
     await prefs.setString('pending_phone', phone!);
@@ -208,6 +198,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<bool> verifyOtp(String phoneNumber, String otp) async {
+    if (isLoading) return false;
     isLoading = true;
     error = null;
     notifyListeners();
@@ -215,40 +206,33 @@ class AuthProvider extends ChangeNotifier {
       final data = await _service.verifyOtp(phoneNumber, otp);
       if (data['success'] != true) throw Exception('WRONG_CODE');
 
-      // ✅ FIX - Manager Comment - No Synthetic Profile
-      // Service - success Matrame - Ichindhi - userId / role - Ivvledu
-      // Kabatti - Ikkada - Fake Profile - Create - Cheyyaku
-      // Real Profile - getMe - Nunchi - Matrame - R avali
       final verifiedPhone = (data['phone'] as String? ?? '').trim();
       phone = verifiedPhone.isNotEmpty ? verifiedPhone : AuthService.normalizePhone(phoneNumber);
 
-      // Real Profile - getMe - Tho - Try - Cheyyi
-      try {
-        final profileData = await _service.getProfileById(phone!);
-        profile = ProfileModel(
-          userId: profileData['userId'] as String,
-          phone: (profileData['phone'] as String? ?? '').trim().isNotEmpty
-              ? (profileData['phone'] as String)
-              : phone!,
-          locale: profileData['locale'] as String? ?? locale,
-          requestedRole: profileData['requestedRole'] as String? ?? 'Patient',
-          effectiveRoles: List<String>.from(profileData['effectiveRoles'] ?? ['Patient']),
-          isApproved: profileData['isApproved'] as bool? ?? false,
-        );
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('saved_phone', phone!);
-        await prefs.setString('saved_user_id', profile!.userId);
-        await prefs.setString('saved_language', selectedLanguage);
-        await prefs.remove('pending_phone');
-      } catch (getMeErr) {
-        // ✅ getMe - Fail - Ayithe - Fake Profile - Create - Cheyyaku
-        // Phone - Matrame - Save - Chesi - Backend Token Gap - Ani - Error - Chupinchu
-        // Manager - Ki - Clear - Backend - Token - Ivvledu - Kabatti - Profile - Raledu
-        profile = null;
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('pending_phone', phone!);
-        throw Exception('Backend Token Missing - Anonymous ON cheyyali / verifyOtp Token ivvali');
+      Map<String, dynamic>? profileData;
+      if (data['profile'] is Map) {
+        profileData = Map<String, dynamic>.from(data['profile'] as Map);
+      } else {
+        profileData = await _service.getMe();
       }
+
+      profile = ProfileModel(
+        userId: profileData['userId'] as String,
+        phone: (profileData['phone'] as String? ?? '').trim().isNotEmpty
+            ? (profileData['phone'] as String)
+            : phone!,
+        locale: profileData['locale'] as String? ?? locale,
+        requestedRole: (profileData['requestedRole'] as String? ?? '').isNotEmpty
+            ? profileData['requestedRole'] as String
+            : 'Patient',
+        effectiveRoles: List<String>.from(profileData['effectiveRoles'] ?? []),
+        isApproved: _parseApproved(profileData),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('saved_phone', phone!);
+      await prefs.setString('saved_user_id', profile!.userId);
+      await prefs.setString('saved_language', selectedLanguage);
+      await prefs.remove('pending_phone');
 
       isLoading = false;
       notifyListeners();
@@ -263,8 +247,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // ✅ FIX - Manager Comment - requestRole - isLoading Toggle
-  // Double Tap - Ayina - 2nd Request - Vellakudadhu - try/finally - Tho - Loading Off
+  // ✅ FIX - requestRole return true on success - isApproved kadhu
   Future<bool> requestRole(String role) async {
     if (profile == null) return false;
     if (isLoading) return false;
@@ -277,16 +260,13 @@ class AuthProvider extends ChangeNotifier {
       final userId = profile!.userId;
       final oldPhone = profile!.phone;
 
-      await _service.getProfileById(userId);
-
       await _service.updatePreferences(
         userId: userId,
         locale: selectedLanguage,
         requestedRole: role,
       );
 
-      final fresh = await _service.getProfileById(userId);
-
+      final fresh = await _service.getMe();
       final backendPhone = (fresh['phone'] as String? ?? '').trim();
       final finalPhone = backendPhone.isNotEmpty ? backendPhone : oldPhone;
 
@@ -294,21 +274,24 @@ class AuthProvider extends ChangeNotifier {
         userId: fresh['userId'] as String,
         phone: finalPhone,
         locale: fresh['locale'] as String? ?? profile!.locale,
-        requestedRole: fresh['requestedRole'] as String? ?? role,
+        requestedRole: (fresh['requestedRole'] as String? ?? '').isNotEmpty
+            ? fresh['requestedRole'] as String
+            : role,
         effectiveRoles: List<String>.from(fresh['effectiveRoles'] ?? profile!.effectiveRoles),
-        isApproved: fresh['isApproved'] as bool? ?? profile!.isApproved,
+        isApproved: _parseApproved(fresh),
       );
       phone = profile!.phone;
       error = null;
       notifyListeners();
-      return profile!.isApproved;
+      // ✅ FIX - Role save ayithe Success - Pending ayina sare Home ki vellali
+      // Home lo Pending banner chupistham - isApproved tho aapakudadhu
+      return true;
     } catch (e) {
       debugPrint('requestRole failed: $e');
       error = _cleanBackendError(e);
       notifyListeners();
       return false;
     } finally {
-      // ✅ Success / Fail - Edhaina - Loading Off - Cheyyali
       isLoading = false;
       notifyListeners();
     }
@@ -327,11 +310,9 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<bool> signOut() async {
-    try {
-      await _service.signOut(profile?.userId);
-    } catch (e) {
-      debugPrint('SignOut service failed - Session Not Revoked: $e');
-      error = _cleanBackendError(e);
+    final ok = await _service.signOut(profile?.userId);
+    if (!ok) {
+      error = t('service_unavailable');
       notifyListeners();
       return false;
     }
