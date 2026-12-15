@@ -22,18 +22,19 @@ serve(async (req) => {
     // User Create / Update - Random Password tho!
     const createRes = await fetch(baseUrl + "/auth/v1/admin/users", { method: "POST", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" }, body: JSON.stringify({ email: email, password: randomPassword, email_confirm: true, user_metadata: { phone: phone } }) });
     if (!createRes.ok) {
-      // User Already Undhi - Ante - Password Update Cheyi - List Lo - Find Cheyi!
+      // FIX - users[0] Vaddu! - Email Exactly Match Ayina User Matrame!
       const listRes = await fetch(baseUrl + "/auth/v1/admin/users?email=" + encodeURIComponent(email), { headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey } });
       const listData = await listRes.json();
-      const existingId = listData?.users?.[0]?.id;
-      if (existingId) await fetch(baseUrl + "/auth/v1/admin/users/" + existingId, { method: "PUT", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" }, body: JSON.stringify({ password: randomPassword, email_confirm: true }) });
+      const foundUser = (listData?.users || []).find((u: any) => u.email === email);
+      const existingId = foundUser?.id;
+      if (!existingId) return new Response(JSON.stringify({ success: false, error: "USER_NOT_FOUND", message: "Demo user not found - email mismatch" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      await fetch(baseUrl + "/auth/v1/admin/users/" + existingId, { method: "PUT", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" }, body: JSON.stringify({ password: randomPassword, email_confirm: true }) });
     }
     // Login - Token Techuko - MUNDHU!
     const tokenRes = await fetch(baseUrl + "/auth/v1/token?grant_type=password", { method: "POST", headers: { apikey: apikeyHeader, "Content-Type": "application/json" }, body: JSON.stringify({ email: email, password: randomPassword }) });
     const tokenData = await tokenRes.json();
     if (!tokenData.access_token) return new Response(JSON.stringify({ success: false, error: "TOKEN_FAILED", detail: tokenData }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     // FIX 2 + 4 - Atomic Insert - TARUVATHA Matrame! - PK Constraint - Race - Aputundi!
-    // Insert Fail Ayithe - Ante - Already Used - Token - Ivvakudadu!
     const markRes = await fetch(baseUrl + "/rest/v1/demo_otp_used", { method: "POST", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", Prefer: "return=representation,resolution=ignore-duplicates" }, body: JSON.stringify({ phone: phone, otp: otp }) });
     // FIX 3 - DB Response - Check Cheyi!
     if (!markRes.ok) {
