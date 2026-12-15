@@ -9,8 +9,8 @@ import '../../../core/l10n/app_strings.dart';
 
 // Frontend-only - Backend M1-01 - 3 Functions matrame
 // No hardcoded auth codes / keys - Config via --dart-define only
-// BACKEND CONTRACT:
-// verifyOtp: { phone: "9876543210", otp: "123456" } -> { success: true } - Token Ivvadhu
+// BACKEND CONTRACT - M1-01 AC4 Demo OTP Matrame:
+// verifyOtp: { phone: "<10-digit-phone>", otp: "<6-digit-otp>" } -> { success: true } - Token Ivvadhu
 // getMe: Authorization Bearer Supabase JWT -> { userId, locale, requestedRole, effectiveRoles, approved, phone }
 // updatePreferences: Authorization Bearer JWT + { locale: "Telugu", requestedRole: "Patient" }
 class AuthProvider extends ChangeNotifier {
@@ -24,6 +24,7 @@ class AuthProvider extends ChangeNotifier {
   Timer? _timer;
 
   bool get isLoggedIn => profile != null;
+  bool get isOtpVerified => phone != null && phone!.isNotEmpty;
 
   String get locale {
     switch (selectedLanguage) {
@@ -61,6 +62,23 @@ class AuthProvider extends ChangeNotifier {
     return false;
   }
 
+  // ✅ FIX - Profile null ayina crash avvakunda safe ga build cheyyi
+  ProfileModel? _buildProfile(Map data, String fallbackPhone) {
+    final userId = (data['userId'] ?? '').toString().trim();
+    if (userId.isEmpty) return null; // ❌ userId lekapothe fake profile create cheyyaku - AC7
+    final backendPhone = (data['phone'] as String? ?? '').trim();
+    return ProfileModel(
+      userId: userId,
+      phone: backendPhone.isNotEmpty ? backendPhone : fallbackPhone,
+      locale: data['locale'] as String? ?? locale,
+      requestedRole: (data['requestedRole'] as String? ?? '').isNotEmpty
+          ? data['requestedRole'] as String
+          : 'Patient',
+      effectiveRoles: List<String>.from(data['effectiveRoles'] ?? []),
+      isApproved: _parseApproved(data),
+    );
+  }
+
   String _cleanBackendError(Object e) {
     if (e is SocketException ||
         e.toString().contains('SocketException') ||
@@ -70,16 +88,17 @@ class AuthProvider extends ChangeNotifier {
       return t('offline');
     }
     final raw = e.toString().replaceAll('Exception: ', '').trim();
-    if (raw == 'OTP_ALREADY_USED') return t('otp_already_used');
-    if (raw == 'USE_SUPABASE_AUTH') return t('token_missing');
-    if (raw == 'WRONG_CODE' || raw == 'INVALID_OTP' || raw == 'OTP_INVALID') return t('wrong_code');
-    if (raw == 'OTP_EXPIRED' || raw == 'EXPIRED') return t('expired');
-    if (raw == 'INVALID_ROLE') return t('invalid_role');
-    if (raw == 'INVALID_PROFILE_RESPONSE' || raw == 'PROFILE_NOT_FOUND') return t('profile_not_found');
-    if (raw == 'UNAUTHORIZED' || raw == 'INVALID_TOKEN') return t('token_missing');
-    if (raw == 'ANONYMOUS_DISABLED' || raw == 'anonymous_provider_disabled') return t('token_missing');
-    if (raw == 'LIMIT_REACHED') return t('limit');
-    if (raw == 'SERVICE_UNAVAILABLE') return t('service_unavailable');
+    // ✅ FIX - AC6 - FunctionsHttpException lopala OTP_ALREADY_USED untundhi
+    if (raw.contains('OTP_ALREADY_USED') || raw.contains('already used')) return t('otp_already_used');
+    if (raw.contains('USE_SUPABASE_AUTH')) return t('token_missing');
+    if (raw.contains('WRONG_CODE') || raw.contains('INVALID_OTP') || raw.contains('OTP_INVALID')) return t('wrong_code');
+    if (raw.contains('OTP_EXPIRED') || raw.contains('EXPIRED')) return t('expired');
+    if (raw.contains('INVALID_ROLE')) return t('invalid_role');
+    if (raw.contains('INVALID_PROFILE_RESPONSE') || raw.contains('PROFILE_NOT_FOUND')) return t('profile_not_found');
+    if (raw.contains('UNAUTHORIZED') || raw.contains('INVALID_TOKEN')) return t('token_missing');
+    if (raw.contains('ANONYMOUS_DISABLED') || raw.contains('anonymous_provider_disabled')) return t('token_missing');
+    if (raw.contains('LIMIT_REACHED')) return t('limit');
+    if (raw.contains('SERVICE_UNAVAILABLE')) return t('service_unavailable');
     if (raw.contains('FunctionsHttpException')) return t('service_unavailable');
     return t('service_unavailable');
   }
@@ -92,8 +111,10 @@ class AuthProvider extends ChangeNotifier {
     final savedUserId = prefs.getString('saved_user_id');
     final savedPhone = prefs.getString('saved_phone');
     if (savedUserId == null || savedUserId.isEmpty) {
+      // ✅ FIX - saved_user_id lekapoina saved_phone unte phone unchu - OTP verified flow break avvakunda
+      // Profile ledu kabatti Role Screen ki vellali - Phone ni null cheyyaku
+      phone = savedPhone ?? prefs.getString('pending_phone');
       profile = null;
-      phone = null;
       notifyListeners();
       return;
     }
@@ -102,18 +123,20 @@ class AuthProvider extends ChangeNotifier {
       selectedLanguage = _backendLocaleToLanguage(data['locale'] as String?);
       final backendPhone = (data['phone'] as String? ?? '').trim();
       final finalPhone = backendPhone.isNotEmpty ? backendPhone : (savedPhone ?? '');
-      profile = ProfileModel(
-        userId: data['userId'] as String,
-        phone: finalPhone,
-        locale: data['locale'] as String? ?? locale,
-        requestedRole: (data['requestedRole'] as String? ?? '').isNotEmpty
-            ? data['requestedRole'] as String
-            : 'Patient',
-        effectiveRoles: List<String>.from(data['effectiveRoles'] ?? []),
-        isApproved: _parseApproved(data),
-      );
+      profile = _buildProfile(data, finalPhone);
+      // ✅ AC5 - getMe lo profile lekapothe stale session - Revoke cheyyi
+      if (profile == null) throw Exception('INVALID_PROFILE_RESPONSE');
       phone = profile!.phone;
     } catch (e) {
+      if (e is SocketException ||
+          e.toString().contains('SocketException') ||
+          e.toString().contains('Failed host lookup') ||
+          e.toString().contains('Network is unreachable')) {
+        debugPrint('Restore offline - keeping cached session');
+        phone = savedPhone;
+        notifyListeners();
+        return;
+      }
       debugPrint('Restore failed, revoking stale session: $e');
       try {
         await _service.signOut(savedUserId);
@@ -185,8 +208,8 @@ class AuthProvider extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('last_otp_time', DateTime.now().millisecondsSinceEpoch);
     await prefs.setString('pending_phone', phone!);
-    resendCooldown = 30;
-    _startTimer();
+    // ✅ FIX - Backend lo requestOtp ledu - OTP pampaledhu - Fake cooldown vaddu
+    resendCooldown = 0;
     notifyListeners();
     return true;
   }
@@ -213,26 +236,34 @@ class AuthProvider extends ChangeNotifier {
       if (data['profile'] is Map) {
         profileData = Map<String, dynamic>.from(data['profile'] as Map);
       } else {
-        profileData = await _service.getMe();
+        // ✅ FIX - Review Comment 3 - Malli getMe() call cheyyaku - Service already try chesindhi
+        debugPrint('verifyOtp - profile null, skipping second getMe');
+        profileData = null;
       }
 
-      profile = ProfileModel(
-        userId: profileData['userId'] as String,
-        phone: (profileData['phone'] as String? ?? '').trim().isNotEmpty
-            ? (profileData['phone'] as String)
-            : phone!,
-        locale: profileData['locale'] as String? ?? locale,
-        requestedRole: (profileData['requestedRole'] as String? ?? '').isNotEmpty
-            ? profileData['requestedRole'] as String
-            : 'Patient',
-        effectiveRoles: List<String>.from(profileData['effectiveRoles'] ?? []),
-        isApproved: _parseApproved(profileData),
-      );
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('saved_phone', phone!);
-      await prefs.setString('saved_user_id', profile!.userId);
-      await prefs.setString('saved_language', selectedLanguage);
-      await prefs.remove('pending_phone');
+      if (profileData != null) {
+        // ✅ FIX - userId lekapothe _buildProfile null isthundhi - Crash avvadhu - AC7
+        profile = _buildProfile(profileData, phone!);
+        if (profile != null) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('saved_phone', phone!);
+          await prefs.setString('saved_user_id', profile!.userId);
+          await prefs.setString('saved_language', selectedLanguage);
+          await prefs.remove('pending_phone');
+        } else {
+          profile = null;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('saved_phone', phone!);
+          await prefs.setString('pending_phone', phone!);
+          await prefs.remove('saved_user_id');
+        }
+      } else {
+        profile = null;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('saved_phone', phone!);
+        await prefs.setString('pending_phone', phone!);
+        await prefs.remove('saved_user_id');
+      }
 
       isLoading = false;
       notifyListeners();
@@ -247,9 +278,8 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // ✅ FIX - requestRole return true on success - isApproved kadhu
+  // ✅ FIX - BIGGEST FIX - profile null ayina Role save avvali
   Future<bool> requestRole(String role) async {
-    if (profile == null) return false;
     if (isLoading) return false;
 
     isLoading = true;
@@ -257,6 +287,31 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // ✅ FIX - verifyOtp tarvatha profile null untundhi - Mundu getMe tho profile techuko
+      // Lekapothe RoleScreen lo Patient click chesina emi avvadhu - Stuck avthundhi
+      if (profile == null) {
+        try {
+          final freshProfile = await _service.getMe();
+          profile = _buildProfile(freshProfile, phone ?? '');
+          if (profile != null) {
+            phone = profile!.phone;
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('saved_phone', phone!);
+            await prefs.setString('saved_user_id', profile!.userId);
+          }
+        } catch (e) {
+          // ✅ getMe fail ayithe Role save cheyyalem - Backend session ledu
+          error = _cleanBackendError(e);
+          notifyListeners();
+          return false;
+        }
+        if (profile == null) {
+          error = t('profile_not_found');
+          notifyListeners();
+          return false;
+        }
+      }
+
       final userId = profile!.userId;
       final oldPhone = profile!.phone;
 
@@ -270,21 +325,13 @@ class AuthProvider extends ChangeNotifier {
       final backendPhone = (fresh['phone'] as String? ?? '').trim();
       final finalPhone = backendPhone.isNotEmpty ? backendPhone : oldPhone;
 
-      profile = ProfileModel(
-        userId: fresh['userId'] as String,
-        phone: finalPhone,
-        locale: fresh['locale'] as String? ?? profile!.locale,
-        requestedRole: (fresh['requestedRole'] as String? ?? '').isNotEmpty
-            ? fresh['requestedRole'] as String
-            : role,
-        effectiveRoles: List<String>.from(fresh['effectiveRoles'] ?? profile!.effectiveRoles),
-        isApproved: _parseApproved(fresh),
-      );
+      final updated = _buildProfile(fresh, finalPhone);
+      if (updated == null) throw Exception('INVALID_PROFILE_RESPONSE');
+      profile = updated;
       phone = profile!.phone;
       error = null;
       notifyListeners();
-      // ✅ FIX - Role save ayithe Success - Pending ayina sare Home ki vellali
-      // Home lo Pending banner chupistham - isApproved tho aapakudadhu
+      // ✅ FIX - Role save ayithe Success - Pending ayina sare RoleScreen navigation decide chesthundhi
       return true;
     } catch (e) {
       debugPrint('requestRole failed: $e');

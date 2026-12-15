@@ -1,7 +1,7 @@
 // Frontend-only - Supabase Backend M1-01 ki call chesthadhi
-// BACKEND CONTRACT:
-// requestOtp: { phone: "9876543210" } -> { success: true }
-// verifyOtp: { phone: "9876543210", otp: "123456" } -> { success: true } - Token Ivvadhu
+// BACKEND CONTRACT - M1-01 AC4 Prakaram Demo OTP Matrame:
+// requestOtp: BACKEND LO LEDU - Call chesthe SERVICE_UNAVAILABLE vasthundhi - Manager P1
+// verifyOtp: { phone: "<10-digit-phone>", otp: "<6-digit-otp>" } -> { success: true } - Token Ivvadhu
 // getMe / updatePreferences: Authorization Bearer Supabase JWT kavali
 // WAY 1: Anonymous ON unte Token vasthundhi - OFF unna kuda OTP Pass avvali - OTP ni Anonymous tho aapakudadhu
 import 'package:flutter/foundation.dart';
@@ -32,6 +32,10 @@ class AuthService {
   }
 
   Future<String?> _ensureSupabaseSession() async {
+    // ✅ FIX - Backend token already unte - Anonymous tho overwrite cheyyaku
+    // Backend token pothe phone -> profile link pothundhi - AC1 / AC7 fail
+    await loadToken();
+    if (authToken != null && authToken!.isNotEmpty) return authToken;
     try {
       var session = _client.auth.currentSession;
       if (session != null && session.accessToken.isNotEmpty) {
@@ -75,46 +79,30 @@ class AuthService {
     return normalizePhone(raw).replaceAll('+91', '').replaceAll(' ', '');
   }
 
-  // ✅ Backend -> Frontend mapping - Backend format matrame
-  // Frontend lo kotta role create cheyyam - Backend cheppedhi matrame
   static String toBackendRole(String role) {
     final r = role.trim().toLowerCase();
+    // ✅ Backend M1-01 lo 5 roles ki grant check untundhi - Mapping kosam matrame
+    // Frontend Task 2 UI lo 3 roles matrame chupistham - Patient / Doctor / Pharmacy
     if (r == 'family member' || r == 'family' || r == 'familymember') return 'Family Member';
     if (r == 'doctor') return 'Doctor';
     if (r == 'pharmacy') return 'Pharmacy';
     if (r == 'hospital admin' || r == 'hospitaladmin' || r == 'admin') return 'Hospital Admin';
     if (r == 'patient') return 'Patient';
-    // Unknown role ayithe backend ke vadiley - Fake Patient pettam
     return role.trim();
   }
 
-  // ✅ FIX - requestOtp ippudu real backend call - null return kadhu
+  // ✅ FIX - Issue 1 - Manager P1 - requestOtp backend lo ledu
+  // invoke('requestOtp') chesthe SERVICE_UNAVAILABLE vasthundhi
+  // Backend lo verifyOtp matrame undhi - Kabatti call cheyyam
   Future<String?> requestOtp(String rawPhone) async {
     final phone = normalizePhone(rawPhone);
     if (!isValidIndianPhone(phone)) return 'INVALID_NUMBER';
-    final p10 = phone10(rawPhone);
-    try {
-      final res = await _client.functions.invoke(
-        'requestOtp',
-        body: {'phone': p10},
-      );
-      final data = res.data;
-      if (data is Map) {
-        var map = Map<String, dynamic>.from(data);
-        if (map['data'] is Map) map = Map<String, dynamic>.from(map['data'] as Map);
-        if (map['error'] != null) return map['error'].toString();
-        if (map['success'] == true) return null;
-      }
-      return null;
-    } catch (e) {
-      debugPrint('requestOtp failed: $e');
-      return 'SERVICE_UNAVAILABLE';
-    }
+    debugPrint('requestOtp skipped - Backend has only verifyOtp');
+    return null;
   }
 
-  // ✅ FIXED - P1 Manager Comment - No Synthetic Profile
+  // ✅ FIXED - P1 - No Synthetic Profile
   // verifyOtp tarvatha getMe() call chesi Real Backend Profile matrame return cheyyi
-  // Fake userId / role / isApproved create cheyyaku
   Future<Map<String, dynamic>> verifyOtp(String rawPhone, String code) async {
     final phone = normalizePhone(rawPhone);
     final p10 = phone10(rawPhone);
@@ -126,7 +114,6 @@ class AuthService {
       body: {'phone': p10, 'otp': otpStr},
     );
     final data = res.data;
-    debugPrint('VERIFY RESPONSE: $data');
     if (data is! Map) throw Exception('WRONG_CODE');
 
     var map = Map<String, dynamic>.from(data);
@@ -134,8 +121,14 @@ class AuthService {
 
     if (map['error'] != null) {
       final err = map['error'].toString();
-      if (err == 'OTP_ALREADY_USED') throw Exception('OTP_ALREADY_USED');
-      if (err == 'USE_SUPABASE_AUTH') throw Exception('USE_SUPABASE_AUTH');
+      // ✅ FIX - Review Comment + AC6 - == kadu contains vadali
+      // FunctionsHttpException lopala OTP_ALREADY_USED untundhi
+      if (err.contains('OTP_ALREADY_USED') || err.contains('already used')) {
+        throw Exception('OTP_ALREADY_USED');
+      }
+      if (err.contains('USE_SUPABASE_AUTH')) throw Exception('USE_SUPABASE_AUTH');
+      if (err.contains('WRONG_CODE') || err.contains('INVALID_OTP')) throw Exception('WRONG_CODE');
+      if (err.contains('OTP_EXPIRED') || err.contains('EXPIRED')) throw Exception('OTP_EXPIRED');
       throw Exception(err);
     }
 
@@ -144,7 +137,14 @@ class AuthService {
       throw Exception('WRONG_CODE');
     }
 
-    // ✅ Step 1 - Session ensure cheyyi - Anonymous OFF ayina OTP pass avvali
+    // ✅ FIX - Backend Token Ivvadhu ani contract lo undhi
+    // Kani future lo backend token isthe save chesko - Anonymous tho overwrite cheyyaku
+    final backendToken = (map['access_token'] as String? ?? '').trim();
+    if (backendToken.isNotEmpty) {
+      await saveToken(backendToken);
+    }
+
+    // ✅ Step 1 - Session ensure cheyyi - Backend token unte adhe vadali - Anonymous OFF ayina OTP pass avvali
     final token = await _ensureSupabaseSession();
     final hasSession = token != null && token.isNotEmpty;
 
@@ -156,7 +156,7 @@ class AuthService {
         realProfile = await getMe();
       } catch (e) {
         // ✅ getMe fail ayithe OTP fail kadu - Profile lekunda munduku vellu
-        // Provider getMe malli try chesthundhi - Ikkada throw cheyyaku
+        // Provider getMe malli try cheyyakudadhu - Ikkada throw cheyyaku
         debugPrint('getMe after verifyOtp failed (OTP still pass): $e');
         realProfile = null;
       }
@@ -168,7 +168,7 @@ class AuthService {
       'phone': phone,
       'authenticated': hasSession,
       'needsProfile': realProfile == null,
-      'profile': realProfile, // null ayithe Provider Role Screen ki velthundhi
+      'profile': realProfile,
     };
   }
 
@@ -186,7 +186,6 @@ class AuthService {
     if (map['data'] is Map) map = Map<String, dynamic>.from(map['data'] as Map);
     if (map['error'] != null) throw Exception(map['error'].toString());
 
-    // ✅ Backend lo profile unde chota nundi teesko - profile / user / root
     Map<String, dynamic>? profileMap;
     if (map['profile'] is Map) {
       profileMap = Map<String, dynamic>.from(map['profile'] as Map);
@@ -199,7 +198,6 @@ class AuthService {
     final userId = (profileMap['userId'] ?? profileMap['id'] ?? profileMap['user_id'] ?? '').toString();
     if (userId.isEmpty) throw Exception('INVALID_PROFILE_RESPONSE');
 
-    // ✅ Backend ichina values matrame - Default Patient / false pettam
     return {
       'userId': userId,
       'phone': profileMap['phone'] ?? '',
@@ -210,7 +208,6 @@ class AuthService {
     };
   }
 
-  // ✅ Back-compat - Old code getProfileById vadithe getMe ke velthundhi
   Future<Map<String, dynamic>> getProfileById(String id) async {
     return getMe();
   }
@@ -235,7 +232,6 @@ class AuthService {
     }
   }
 
-  // ✅ Fail-closed - signOut fail ayithe token clear cheyyam - Provider decide chesthundhi
   Future<bool> signOut(String? userId) async {
     try {
       await _client.auth.signOut();

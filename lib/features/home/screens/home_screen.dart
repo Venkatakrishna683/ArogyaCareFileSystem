@@ -5,8 +5,16 @@ import '../../../core/theme/app_colors.dart';
 import '../widgets/home_card.dart';
 import '../../auth/providers/auth_provider.dart';
 
-class HomeScreen extends StatelessWidget {
+// ✅ FIX - Stateless -> Stateful - Redirect okasari matrame cheyyali - Build loop aapakunda
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  bool _redirected = false;
 
   void _comingSoon(BuildContext context, AuthProvider p) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -14,12 +22,42 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  void _redirectOnce(String route) {
+    if (_redirected) return;
+    _redirected = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.go(route);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.watch<AuthProvider>();
-    // ✅ AC5 + M1-01 AC3 - Unapproved staff ki pending banner
-    final isPending = (p.profile?.requestedRole ?? '').toLowerCase() != 'patient' &&
-        !(p.profile?.isApproved ?? true);
+
+    // ✅ FIX - Task 2 AC3 - Unapproved Doctor / Pharmacy Home lo undakudadhu
+    // Home lo banner chupinchi Patient features ivvadam - Thappu
+    // Direct /pending ki pampinchali - Home render cheyyakudadhu
+    final role = (p.profile?.requestedRole ?? '').toLowerCase().trim();
+    final isUnapprovedStaff = p.profile != null &&
+        role != 'patient' &&
+        !(p.profile?.isApproved ?? false);
+
+    if (isUnapprovedStaff) {
+      _redirectOnce('/pending');
+      // Pending ki velthe varaku loading matrame - Home content chupinchaku
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // ✅ FIX - Profile lekapothe Home chupinchaku - Role select cheyyaledhu anamata
+    // OTP ayindhi kani profile ledu -> /role ki - Home lo Patient features ivvadhu
+    if (p.profile == null) {
+      _redirectOnce('/role');
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -27,12 +65,7 @@ class HomeScreen extends StatelessWidget {
         backgroundColor: const Color(0xFF0E9A8B),
         foregroundColor: Colors.white,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.account_balance_wallet),
-            tooltip: p.t('wallet'),
-            // ✅ AC5 - Wallet future module - Coming Soon
-            onPressed: () => _comingSoon(context, p),
-          ),
+          // ✅ FIX - Wallet Icon Theesesam - Home lo Wallet vaddu - Logout matrame
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
             tooltip: p.t('sign_out'),
@@ -63,24 +96,18 @@ class HomeScreen extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            // ✅ AC5 - Pending banner - Unapproved staff ki
-            if (isPending)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade100,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(p.t('pending'), style: const TextStyle(fontWeight: FontWeight.w600)),
-              ),
+            // ✅ FIX - Pending banner Theesesam - Home lo banner undakudadhu
+            // Unapproved staff Home ki vasthe paina redirect avtharu - Banner avasaram ledu
 
             // ✅ AC5 - Search - Backend ledu kabatti Coming Soon
             SearchBar(
               hintText: p.t('search'),
               leading: const Icon(Icons.search),
-              onTap: () => _comingSoon(context, p),
+              // ✅ FIX - SearchBar tap cheste keyboard raakunda - Coming Soon matrame
+              onTap: () {
+                FocusScope.of(context).unfocus();
+                _comingSoon(context, p);
+              },
             ),
             const SizedBox(height: 16),
 
@@ -156,6 +183,7 @@ class HomeScreen extends StatelessWidget {
       // ✅ AC5 - Bottom Tab - Home matrame active - Migilinavi Coming Soon
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: 0,
+        type: BottomNavigationBarType.fixed,
         selectedItemColor: const Color(0xFF0E9A8B),
         onTap: (i) {
           if (i != 0) _comingSoon(context, p);
