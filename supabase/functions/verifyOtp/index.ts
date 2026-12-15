@@ -18,15 +18,13 @@ serve(async (req) => {
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const email = p10 + "@arogya.demo";
 
-    // FIX 3 - ATOMIC - Insert Mundhu - Race Ledu!
-    // FIX 2 - Insert Fail Ayithe - Login Aapali - 500!
-    // demo_otp_used - Table - Migration lo Undali!
+    // FIX - Copilot High 1 - Insert Ayindha Leda Check Cheyyali!
     const markRes = await fetch(baseUrl + "/rest/v1/demo_otp_used", { method: "POST", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ phone: p10, otp: otp, used_at: new Date().toISOString() }) });
-    if (markRes.status === 409) return new Response(JSON.stringify({ success: false, error: "OTP_ALREADY_USED" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const markRows = await markRes.json();
+    if (markRes.status === 409 || (Array.isArray(markRows) && markRows.length === 0)) return new Response(JSON.stringify({ success: false, error: "OTP_ALREADY_USED" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     if (!markRes.ok) return new Response(JSON.stringify({ success: false, error: "OTP_STORE_FAILED", detail: "demo_otp_used table missing / insert failed" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     try {
-      // FIX 4 - Prathi Sari Kotha Random Password! - Old Password Pani Cheyadhu!
       const newPass = crypto.randomUUID() + "Aa1!";
       let userId = "";
       const createRes = await fetch(baseUrl + "/auth/v1/admin/users", { method: "POST", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" }, body: JSON.stringify({ email: email, password: newPass, email_confirm: true, phone: "+91" + p10, phone_confirm: true, user_metadata: { phone: p10 } }) });
@@ -43,14 +41,11 @@ serve(async (req) => {
         }
       }
       if (!userId) throw new Error("USER_NOT_FOUND");
-
-      // Login - Service Role Password tho - Public Anon tho Kadu!
       const loginRes = await fetch(baseUrl + "/auth/v1/token?grant_type=password", { method: "POST", headers: { apikey: anonKey, "Content-Type": "application/json" }, body: JSON.stringify({ email: email, password: newPass }) });
       if (!loginRes.ok) throw new Error("LOGIN_FAILED");
       const session = await loginRes.json();
       return new Response(JSON.stringify({ success: true, access_token: session.access_token, refresh_token: session.refresh_token }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     } catch (e) {
-      // FIX 1 - Login Fail Ayithe - OTP Mark Delete Cheyi! - Malli Try Cheyochu!
       await fetch(baseUrl + "/rest/v1/demo_otp_used?phone=eq." + p10 + "&otp=eq." + otp, { method: "DELETE", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey } });
       return new Response(JSON.stringify({ success: false, error: "LOGIN_FAILED", detail: String(e) }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
