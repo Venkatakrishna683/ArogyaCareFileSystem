@@ -24,10 +24,18 @@ serve(async (req) => {
     let rows = await getRes.json();
     let profile = Array.isArray(rows) ? rows[0] : null;
     if (!profile) {
+      // FIX - Copilot Medium - Insert Conflict Ayithe Malli Read Cheyi!
       const insRes = await fetch(baseUrl + "/rest/v1/users", { method: "POST", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify({ user_id: userId, phone: authPhone, locale: "Telugu", requested_role: "Patient", effective_roles: ["Patient"], approved: true }) });
-      const insRows = await insRes.json();
-      profile = Array.isArray(insRows) ? insRows[0] : null;
-      if (!profile) return new Response(JSON.stringify({ error: "INSERT FAILED", detail: insRows }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      if (insRes.ok) {
+        const insRows = await insRes.json();
+        profile = Array.isArray(insRows) ? insRows[0] : null;
+      } else {
+        // Evado Mundhu Create Chesadu - Malli Read Cheyi - 500 Vaddu!
+        const retryRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId + "&select=*", { headers: { apikey: apikeyHeader, Authorization: authHeader } });
+        const retryRows = await retryRes.json();
+        profile = Array.isArray(retryRows) ? retryRows[0] : null;
+        if (!profile) return new Response(JSON.stringify({ error: "INSERT FAILED", detail: retryRows }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
     }
     if (profile && !profile.phone && authPhone) {
       await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ phone: authPhone }) });
