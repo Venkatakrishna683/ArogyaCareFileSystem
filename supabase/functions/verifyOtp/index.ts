@@ -11,6 +11,9 @@ serve(async (req) => {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
     const { phone, otp } = await req.json();
     const p10 = (phone || "").replace("+91","").replace("+","").slice(-10);
+
+    // FIX - Copilot Critical - DEMO ONLY - Production lo OFF!
+    if (Deno.env.get("DEMO_OTP_ENABLED") === "false") return new Response(JSON.stringify({ success: false, error: "DEMO_DISABLED" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     if (p10 !== "9876543210" || otp !== "123456") return new Response(JSON.stringify({ success: false, error: "INVALID_OTP" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -22,7 +25,7 @@ serve(async (req) => {
     const markRes = await fetch(baseUrl + "/rest/v1/demo_otp_used", { method: "POST", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ phone: p10, otp: otp, used_at: new Date().toISOString() }) });
     const markRows = await markRes.json();
     if (markRes.status === 409 || (Array.isArray(markRows) && markRows.length === 0)) return new Response(JSON.stringify({ success: false, error: "OTP_ALREADY_USED" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    if (!markRes.ok) return new Response(JSON.stringify({ success: false, error: "OTP_STORE_FAILED", detail: "demo_otp_used table missing / insert failed" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (!markRes.ok) return new Response(JSON.stringify({ success: false, error: "OTP_STORE_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     try {
       const newPass = crypto.randomUUID() + "Aa1!";
