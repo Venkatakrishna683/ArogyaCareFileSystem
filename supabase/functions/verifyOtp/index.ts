@@ -12,8 +12,8 @@ serve(async (req) => {
     const { phone, otp } = await req.json();
     const p10 = (phone || "").replace("+91","").replace("+","").slice(-10);
 
-    // FIX - Copilot Critical - DEMO ONLY - Production lo OFF!
-    if (Deno.env.get("DEMO_OTP_ENABLED") === "false") return new Response(JSON.stringify({ success: false, error: "DEMO_DISABLED" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    // FIX - Fail-Closed - DEMO_OTP_ENABLED=true Unte Matrame Demo Work Avvali!
+    if (Deno.env.get("DEMO_OTP_ENABLED") !== "true") return new Response(JSON.stringify({ success: false, error: "DEMO_DISABLED" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     if (p10 !== "9876543210" || otp !== "123456") return new Response(JSON.stringify({ success: false, error: "INVALID_OTP" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -21,7 +21,6 @@ serve(async (req) => {
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const email = p10 + "@arogya.demo";
 
-    // FIX - Copilot High 1 - Insert Ayindha Leda Check Cheyyali!
     const markRes = await fetch(baseUrl + "/rest/v1/demo_otp_used", { method: "POST", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ phone: p10, otp: otp, used_at: new Date().toISOString() }) });
     const markRows = await markRes.json();
     if (markRes.status === 409 || (Array.isArray(markRows) && markRows.length === 0)) return new Response(JSON.stringify({ success: false, error: "OTP_ALREADY_USED" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
