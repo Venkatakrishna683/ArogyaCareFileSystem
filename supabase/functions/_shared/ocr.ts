@@ -46,6 +46,23 @@ export type OcrOutcome =
 
 class InvalidOutput extends Error {}
 
+export class OcrAdapterError extends Error {
+  readonly code: "TIMEOUT" | "PROVIDER_ERROR";
+  readonly canRetry: boolean;
+
+  constructor(code: "TIMEOUT" | "PROVIDER_ERROR", canRetry: boolean) {
+    super(code);
+    this.code = code;
+    this.canRetry = canRetry;
+  }
+}
+
+function adapterFailure(error: unknown): OcrOutcome {
+  return error instanceof OcrAdapterError
+    ? failure(error.code, error.canRetry)
+    : failure("PROVIDER_ERROR", true);
+}
+
 function record(input: unknown, allowed: string[]): Record<string, unknown> {
   if (input === null || typeof input !== "object" ||
       ![Object.prototype, null].includes(Object.getPrototypeOf(input)) ||
@@ -158,10 +175,10 @@ export async function extractOcr(
   });
   try {
     const recognition = adapter.recognize(image, controller.signal)
-      .then(normalizeOcrOutput, () => failure("PROVIDER_ERROR", true));
+      .then(normalizeOcrOutput, adapterFailure);
     return await Promise.race([recognition, deadline]);
-  } catch {
-    return failure("PROVIDER_ERROR", true);
+  } catch (error) {
+    return adapterFailure(error);
   } finally {
     clearTimeout(timer);
   }
