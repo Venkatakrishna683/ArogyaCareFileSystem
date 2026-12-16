@@ -3,43 +3,40 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS, PATCH, PUT, DELETE',
+  'Access-Control-Allow-Methods': 'PATCH, OPTIONS',
 };
 
 serve(async (req) => {
   try {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-    const authHeader = req.headers.get("Authorization");
-    const apikeyHeader = req.headers.get("apikey")!;
+    // FIX 1 - Method Guard - PATCH Matrame! GET/PUT/DELETE -> 405!
+    if (req.method !== "PATCH") return new Response(JSON.stringify({ success: false, error: "METHOD_NOT_ALLOWED" }), { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const authHeader = req.headers.get("Authorization") || "";
+    if (!authHeader.startsWith("Bearer ")) return new Response(JSON.stringify({ success: false, error: "UNAUTHORIZED" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    if (!authHeader) return new Response(JSON.stringify({ error: "Unauthorized - No token" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    const userRes = await fetch(baseUrl + "/auth/v1/user", { headers: { apikey: apikeyHeader, Authorization: authHeader } });
-    if (!userRes.ok) return new Response(JSON.stringify({ error: "Unauthorized - Invalid token" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    // FIX 3 - Null Body - Bypass - Fix! - null / array / non-object -> 400!
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return new Response(JSON.stringify({ success: false, error: "INVALID_PAYLOAD" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const locale = body.locale;
+    if (typeof locale !== "string" || !["Telugu", "Kannada", "Hindi", "English"].includes(locale)) return new Response(JSON.stringify({ success: false, error: "INVALID_LOCALE" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const userRes = await fetch(baseUrl + "/auth/v1/user", { headers: { apikey: anonKey, Authorization: authHeader } });
+    if (!userRes.ok) return new Response(JSON.stringify({ success: false, error: "UNAUTHORIZED" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const userRaw = await userRes.json();
     const user = userRaw.user || userRaw;
     const userId = user.id;
-    const body = await req.json().catch(() => ({}));
-    const locale = body.locale; const requestedRole = body.requestedRole;
-    const allowed = ["Patient", "Family Member", "Doctor", "Pharmacy", "Hospital Admin"];
-    if (requestedRole && !allowed.includes(requestedRole)) return new Response(JSON.stringify({ error: "Invalid role" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    // FIX - Locale Validation - String + Length!
-    if (locale && (typeof locale !== "string" || locale.length > 20)) return new Response(JSON.stringify({ error: "Invalid locale" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    let effectiveRoles = ["Patient"]; let approved = true;
-    if (requestedRole === "Family Member") { effectiveRoles = ["Family Member"]; approved = true; }
-    else if (requestedRole === "Patient") { effectiveRoles = ["Patient"]; approved = true; }
-    else if (requestedRole) { effectiveRoles = ["Patient"]; approved = false; }
-    const upd: any = { updated_at: new Date().toISOString() };
-    if (locale) upd.locale = locale;
-    if (requestedRole) { upd.requested_role = requestedRole; upd.effective_roles = effectiveRoles; upd.approved = approved; }
-    // FIX - Service Role for DB - User Token tho PATCH Block Avthundi!
+    if (!userId) return new Response(JSON.stringify({ success: false, error: "UNAUTHORIZED" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const upd: any = { locale: locale };
+    if (typeof body.requested_role === "string") upd.requested_role = body.requested_role;
     const dbHeaders = { apikey: serviceKey, Authorization: "Bearer " + serviceKey };
     const patchRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { ...dbHeaders, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify(upd) });
-    const rows = await patchRes.json();
-    const profile = Array.isArray(rows) ? rows[0] : null;
-    if (!profile) return new Response(JSON.stringify({ error: "Profile not found - Call getMe first" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    return new Response(JSON.stringify({ userId: profile.user_id, locale: profile.locale, requestedRole: profile.requested_role, effectiveRoles: profile.effective_roles, approved: profile.approved, phone: profile.phone || "" }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    // FIX 2 - patchRes.ok Check! - DB Fail -> 500, Not 404!
+    if (!patchRes.ok) return new Response(JSON.stringify({ success: false, error: "UPDATE_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const patchData = await patchRes.json();
+    if (!Array.isArray(patchData) || patchData.length === 0) return new Response(JSON.stringify({ success: false, error: "PROFILE_NOT_FOUND" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ success: true, profile: patchData[0] }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e) {
-    return new Response(JSON.stringify({ error: "CRASH", detail: String(e) }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ success: false, error: "CRASH", detail: String(e) }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
 });
