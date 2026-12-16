@@ -12,15 +12,19 @@ serve(async (req) => {
     const authHeader = req.headers.get("Authorization");
     const apikeyHeader = req.headers.get("apikey")!;
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     if (!authHeader) return new Response(JSON.stringify({ error: "Unauthorized - No token" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const userRes = await fetch(baseUrl + "/auth/v1/user", { headers: { apikey: apikeyHeader, Authorization: authHeader } });
     if (!userRes.ok) return new Response(JSON.stringify({ error: "Unauthorized - Invalid token" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    const user = await userRes.json();
+    const userRaw = await userRes.json();
+    const user = userRaw.user || userRaw;
     const userId = user.id;
     const body = await req.json().catch(() => ({}));
     const locale = body.locale; const requestedRole = body.requestedRole;
     const allowed = ["Patient", "Family Member", "Doctor", "Pharmacy", "Hospital Admin"];
     if (requestedRole && !allowed.includes(requestedRole)) return new Response(JSON.stringify({ error: "Invalid role" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    // FIX - Locale Validation - String + Length!
+    if (locale && (typeof locale !== "string" || locale.length > 20)) return new Response(JSON.stringify({ error: "Invalid locale" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     let effectiveRoles = ["Patient"]; let approved = true;
     if (requestedRole === "Family Member") { effectiveRoles = ["Family Member"]; approved = true; }
     else if (requestedRole === "Patient") { effectiveRoles = ["Patient"]; approved = true; }
@@ -28,7 +32,9 @@ serve(async (req) => {
     const upd: any = { updated_at: new Date().toISOString() };
     if (locale) upd.locale = locale;
     if (requestedRole) { upd.requested_role = requestedRole; upd.effective_roles = effectiveRoles; upd.approved = approved; }
-    const patchRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { apikey: apikeyHeader, Authorization: authHeader, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify(upd) });
+    // FIX - Service Role for DB - User Token tho PATCH Block Avthundi!
+    const dbHeaders = { apikey: serviceKey, Authorization: "Bearer " + serviceKey };
+    const patchRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { ...dbHeaders, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify(upd) });
     const rows = await patchRes.json();
     const profile = Array.isArray(rows) ? rows[0] : null;
     if (!profile) return new Response(JSON.stringify({ error: "Profile not found - Call getMe first" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
