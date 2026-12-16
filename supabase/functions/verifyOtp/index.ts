@@ -9,9 +9,12 @@ const corsHeaders = {
 serve(async (req) => {
   try {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-    const { phone, otp } = await req.json();
+    // FIX - Malformed JSON - 500 Vaddu - 400 Ivvali!
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || typeof body.phone !== "string" || typeof body.otp !== "string") return new Response(JSON.stringify({ success: false, error: "INVALID_PAYLOAD" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const { phone, otp } = body;
     // FIX - Phone - Digits matrame - Malformed prefix safe!
-    const digits = (phone || "").replace(/\D/g, "");
+    const digits = phone.replace(/\D/g, "");
     const p10 = digits.slice(-10);
     if (p10.length !== 10) return new Response(JSON.stringify({ success: false, error: "INVALID_PHONE" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
