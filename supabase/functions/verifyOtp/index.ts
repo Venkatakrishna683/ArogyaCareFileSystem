@@ -9,14 +9,17 @@ const corsHeaders = {
 serve(async (req) => {
   try {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-    // FIX - Method Check - POST Matrame! GET/DELETE -> 405!
     if (req.method !== "POST") return new Response(JSON.stringify({ success: false, error: "METHOD_NOT_ALLOWED" }), { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object" || typeof body.phone !== "string" || typeof body.otp !== "string") return new Response(JSON.stringify({ success: false, error: "INVALID_PAYLOAD" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const { phone, otp } = body;
-    const digits = phone.replace(/\D/g, "");
-    const p10 = digits.slice(-10);
-    if (p10.length !== 10) return new Response(JSON.stringify({ success: false, error: "INVALID_PHONE" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    // FIX - Strict Phone - Extra digits / letters - Reject!
+    const trimmed = phone.trim();
+    let p10 = "";
+    if (/^[0-9]{10}$/.test(trimmed)) p10 = trimmed;
+    else if (/^\+91[0-9]{10}$/.test(trimmed)) p10 = trimmed.slice(3);
+    else if (/^91[0-9]{10}$/.test(trimmed)) p10 = trimmed.slice(2);
+    else return new Response(JSON.stringify({ success: false, error: "INVALID_PHONE" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
