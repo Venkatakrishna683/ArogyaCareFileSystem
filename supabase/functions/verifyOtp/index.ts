@@ -3,12 +3,14 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
 serve(async (req) => {
   try {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+    // FIX - Method Check - POST Matrame! GET/DELETE -> 405!
+    if (req.method !== "POST") return new Response(JSON.stringify({ success: false, error: "METHOD_NOT_ALLOWED" }), { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object" || typeof body.phone !== "string" || typeof body.otp !== "string") return new Response(JSON.stringify({ success: false, error: "INVALID_PAYLOAD" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const { phone, otp } = body;
@@ -58,7 +60,6 @@ serve(async (req) => {
       const session = await loginRes.json();
       return new Response(JSON.stringify({ success: true, access_token: session.access_token, refresh_token: session.refresh_token }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     } catch (e) {
-      // FIX - Rollback - Only own row by ID!
       if (otpRowId) {
         const delUrl = baseUrl + "/rest/v1/demo_otp_used?id=eq." + otpRowId;
         const delRes = await fetch(delUrl, { method: "DELETE", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey } });
