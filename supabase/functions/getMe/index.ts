@@ -39,7 +39,9 @@ serve(async (req) => {
       }
     }
     if (profile && !profile.phone && authPhone) {
-      await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { ...dbHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ phone: authPhone }) });
+      // FIX - Blocking Review - PATCH Fail Ayithe Success Cheppakudadhu!
+      const patchRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { ...dbHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ phone: authPhone }) });
+      if (!patchRes.ok) return new Response(JSON.stringify({ error: "PHONE_BACKFILL_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       profile.phone = authPhone;
     }
     return new Response(JSON.stringify({ userId: profile.user_id, locale: profile.locale, requestedRole: profile.requested_role, effectiveRoles: profile.effective_roles, approved: profile.approved, phone: profile.phone || authPhone || "" }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
