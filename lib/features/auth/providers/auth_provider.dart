@@ -118,12 +118,30 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return;
     }
+
+    // ✅ FIX - BIGGEST FIX - Token lekapothe getMe() call cheyyaku
+    // getMe() lopala ensureToken() kottha Anonymous create chesthundhi
+    // Kottha Id != saved_user_id -> patientId mismatch -> Please sign in again
+    await AuthService.loadToken();
+    if (AuthService.authToken == null || AuthService.authToken!.isEmpty) {
+      // Token ledu - Kottha Anonymous create cheyyakudadhu - Login ki pampinchali
+      phone = savedPhone;
+      profile = null;
+      notifyListeners();
+      return;
+    }
+
     try {
       final data = await _service.getMe();
       selectedLanguage = _backendLocaleToLanguage(data['locale'] as String?);
       final backendPhone = (data['phone'] as String? ?? '').trim();
       final finalPhone = backendPhone.isNotEmpty ? backendPhone : (savedPhone ?? '');
-      profile = _buildProfile(data, finalPhone);
+      final built = _buildProfile(data, finalPhone);
+      // ✅ FIX - getMe nunchi vachina Id != saved_user_id ayithe - Kottha Anonymous Id - Adhi vadakudadhu
+      if (built == null || built.userId != savedUserId) {
+        throw Exception('INVALID_PROFILE_RESPONSE');
+      }
+      profile = built;
       // ✅ AC5 - getMe lo profile lekapothe stale session - Revoke cheyyi
       if (profile == null) throw Exception('INVALID_PROFILE_RESPONSE');
       phone = profile!.phone;
@@ -255,14 +273,15 @@ class AuthProvider extends ChangeNotifier {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('saved_phone', phone!);
           await prefs.setString('pending_phone', phone!);
-          await prefs.remove('saved_user_id');
+          // ✅ FIX - profile null ayithe saved_user_id delete cheyyaku - Patha session pothundhi
+          // OTP pass ayindhi kabatti phone matrame save cheyyi
         }
       } else {
         profile = null;
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('saved_phone', phone!);
         await prefs.setString('pending_phone', phone!);
-        await prefs.remove('saved_user_id');
+        // ✅ FIX - Ikkada kuda saved_user_id delete cheyyaku
       }
 
       isLoading = false;

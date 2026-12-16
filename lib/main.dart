@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/config/supabase_config.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/providers/auth_provider.dart';
+import 'features/prescription/providers/prescription_provider.dart';
 import 'features/upload/providers/upload_provider.dart';
 import 'routes/app_router.dart';
 
@@ -68,6 +69,7 @@ class ArogyaCareFileSystemApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider.value(value: auth),
         ChangeNotifierProvider(create: (_) => UploadProvider()),
+        ChangeNotifierProvider(create: (_) => PrescriptionProvider()),
       ],
       child: MaterialApp.router(
         title: 'ArogyaFile',

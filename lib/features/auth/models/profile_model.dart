@@ -17,6 +17,10 @@ class ProfileModel {
     this.sessionRevoked = false,
   });
 
+  // ✅ FIX - Router lo auth.profile?.id ani vaduthunnam - id lekapothe error
+  // Backend getMe lo 'id' nunchi vachina daanini userId lo pettam - id = userId ye
+  String get id => userId;
+
   factory ProfileModel.fromJson(Map<String, dynamic> json) {
     return ProfileModel(
       userId: json['id']?.toString() ?? json['user_id']?.toString() ?? '',

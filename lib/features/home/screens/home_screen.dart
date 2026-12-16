@@ -139,22 +139,22 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // ✅ AC5 - ONLY implemented action - Upload matrame open avvali
+            // ✅ M1-04 - Upload -> /capture - Old /upload kaadhu
             HomeCard(
               title: p.t('upload'),
               subtitle: p.t('upload_desc'),
               icon: Icons.camera_alt,
               color: AppColors.teal,
-              onTap: () => context.push('/upload'),
+              onTap: () => context.push('/capture'),
             ),
 
-            // ✅ AC5 - Future modules - Tap cheste Coming Soon - Open avvakudadhu
+            // ✅ M1-04 - My Prescriptions -> /prescription-queue - Coming Soon kaadhu
             HomeCard(
               title: p.t('my_prescriptions'),
-              subtitle: p.t('coming_soon'),
+              subtitle: p.t('upload_desc'),
               icon: Icons.folder,
               color: AppColors.navy,
-              onTap: () => _comingSoon(context, p),
+              onTap: () => context.push('/prescription-queue'),
             ),
             HomeCard(
               title: p.t('find_medicine'),

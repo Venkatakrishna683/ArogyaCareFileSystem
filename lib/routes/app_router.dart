@@ -1,4 +1,6 @@
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import '../features/auth/providers/auth_provider.dart';
 import '../features/auth/screens/language_screen.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/otp_screen.dart';
@@ -12,6 +14,8 @@ import '../features/pharmacy/screens/find_pharmacy_screen.dart';
 import '../features/family/screens/family_vault_screen.dart';
 import '../features/wallet/screens/wallet_screen.dart';
 import '../features/reminders/screens/reminder_screen.dart';
+import '../features/prescription/screens/capture_screen.dart';
+import '../features/prescription/screens/upload_status_screen.dart';
 
 class AppRouter {
   // FIXED - AC7 - startRoute tho router - Idi ledu kabatte main.dart error vachindhi
@@ -37,6 +41,24 @@ class AppRouter {
         GoRoute(path: '/family', builder: (c, s) => const FamilyVaultScreen()),
         GoRoute(path: '/wallet', builder: (c, s) => const WalletScreen()),
         GoRoute(path: '/reminders', builder: (c, s) => const ReminderScreen()),
+        // ✅ M1-04 - Capture + Queue - Old routes ni touch cheyyaledu
+        // userId / patientId - AuthProvider profile nunchi - ProfileModel lo field peru userId
+        GoRoute(
+          path: '/capture',
+          builder: (c, s) {
+            final auth = Provider.of<AuthProvider>(c, listen: false);
+            final String userId = auth.profile?.userId ?? '';
+            return CaptureScreen(userId: userId, patientId: userId);
+          },
+        ),
+        GoRoute(
+          path: '/prescription-queue',
+          builder: (c, s) {
+            final auth = Provider.of<AuthProvider>(c, listen: false);
+            final String userId = auth.profile?.userId ?? '';
+            return UploadStatusScreen(userId: userId, patientId: userId);
+          },
+        ),
       ],
     );
   }

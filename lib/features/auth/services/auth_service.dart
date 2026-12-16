@@ -31,18 +31,31 @@ class AuthService {
     await prefs.remove('auth_token');
   }
 
-  Future<String?> _ensureSupabaseSession() async {
-    // ✅ FIX - Backend token already unte - Anonymous tho overwrite cheyyaku
-    // Backend token pothe phone -> profile link pothundhi - AC1 / AC7 fail
+  // ✅ FIX - M1-04 - Draft kuda idhe token vadali - Token source okkate
+  // Public chesam - DraftApiService ikkada nunchi ne token theesukuntundhi
+  static Future<String?> ensureToken() async {
     await loadToken();
     if (authToken != null && authToken!.isNotEmpty) return authToken;
     try {
-      var session = _client.auth.currentSession;
+      var session = Supabase.instance.client.auth.currentSession;
       if (session != null && session.accessToken.isNotEmpty) {
         await saveToken(session.accessToken);
         return session.accessToken;
       }
-      final res = await _client.auth.signInAnonymously();
+      // ✅ FIX - Session lekapothe refresh try cheyyi - kottha anonymous create cheyyaku
+      // Kottha anonymous create chesthe patientId == user.id break avthundhi - 403 vasthundhi
+      try {
+        final res = await Supabase.instance.client.auth.refreshSession();
+        final refreshed = res.session?.accessToken;
+        if (refreshed != null && refreshed.isNotEmpty) {
+          await saveToken(refreshed);
+          return refreshed;
+        }
+      } catch (_) {}
+      // ✅ FIX - Refresh kuda fail ayithe matrame kottha anonymous - App restart taruvatha session lekapothe
+      // Ikkada kottha session create chesthe - getMe kuda adhe session tho profile create chesthundhi
+      // Kabatti patientId == user.id match avthundhi
+      final res = await Supabase.instance.client.auth.signInAnonymously();
       final token = res.session?.accessToken;
       if (token != null && token.isNotEmpty) {
         await saveToken(token);
@@ -54,6 +67,12 @@ class AuthService {
       return null;
     }
     return null;
+  }
+
+  Future<String?> _ensureSupabaseSession() async {
+    // ✅ FIX - Backend token already unte - Anonymous tho overwrite cheyyaku
+    // Backend token pothe phone -> profile link pothundhi - AC1 / AC7 fail
+    return ensureToken();
   }
 
   Future<Map<String, String>> _authHeaders() async {
