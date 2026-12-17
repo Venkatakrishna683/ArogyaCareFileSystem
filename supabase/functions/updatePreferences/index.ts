@@ -9,14 +9,12 @@ const corsHeaders = {
 serve(async (req) => {
   try {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-    // FIX 1 - Method Guard - PATCH Matrame! GET/PUT/DELETE -> 405!
     if (req.method !== "PATCH") return new Response(JSON.stringify({ success: false, error: "METHOD_NOT_ALLOWED" }), { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const authHeader = req.headers.get("Authorization") || "";
     if (!authHeader.startsWith("Bearer ")) return new Response(JSON.stringify({ success: false, error: "UNAUTHORIZED" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    // FIX 3 - Null Body - Bypass - Fix! - null / array / non-object -> 400!
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) return new Response(JSON.stringify({ success: false, error: "INVALID_PAYLOAD" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const locale = body.locale;
@@ -28,14 +26,22 @@ serve(async (req) => {
     const userId = user.id;
     if (!userId) return new Response(JSON.stringify({ success: false, error: "UNAUTHORIZED" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const upd: any = { locale: locale };
-    // FIX - requested_role - Validate! - Any String - Vaddu!
-    if (typeof body.requested_role !== "undefined") {
-      if (typeof body.requested_role !== "string" || !["Patient", "Family Member", "Doctor", "Pharmacy", "Hospital Admin"].includes(body.requested_role)) return new Response(JSON.stringify({ success: false, error: "INVALID_ROLE" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-      upd.requested_role = body.requested_role;
+    // FIX 1 - Blocking - Frontend sends requestedRole, Backend reads requested_role - Rendu Support!
+    const incomingRole = body.requestedRole ?? body.requested_role;
+    if (typeof incomingRole !== "undefined") {
+      if (typeof incomingRole !== "string" || !["Patient", "Family Member", "Doctor", "Pharmacy", "Hospital Admin"].includes(incomingRole)) return new Response(JSON.stringify({ success: false, error: "INVALID_ROLE" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      upd.requested_role = incomingRole;
+      // FIX 2 - High - Non-Patient -> Pending! Patient -> Approved!
+      if (incomingRole === "Patient") {
+        upd.effective_roles = ["Patient"];
+        upd.approved = true;
+      } else {
+        upd.effective_roles = [];
+        upd.approved = false;
+      }
     }
     const dbHeaders = { apikey: serviceKey, Authorization: "Bearer " + serviceKey };
     const patchRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { ...dbHeaders, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify(upd) });
-    // FIX 2 - patchRes.ok Check! - DB Fail -> 500, Not 404!
     if (!patchRes.ok) return new Response(JSON.stringify({ success: false, error: "UPDATE_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const patchData = await patchRes.json();
     if (!Array.isArray(patchData) || patchData.length === 0) return new Response(JSON.stringify({ success: false, error: "PROFILE_NOT_FOUND" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
