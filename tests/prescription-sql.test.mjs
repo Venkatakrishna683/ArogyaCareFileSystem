@@ -14,6 +14,7 @@ const phase1Start = migrationFiles.indexOf('20261209083030_kan7_self_only_harden
 assert(phase1Start >= 0, 'Phase 1 migration is missing');
 const owner = '10000000-0000-4000-8000-000000000001';
 const other = '10000000-0000-4000-8000-000000000002';
+const legacyPrescription = '30000000-0000-4000-8000-000000000001';
 const legacyDraft = '20000000-0000-4000-8000-000000000001';
 const signingKey = 'ab'.repeat(32);
 const pgPort = process.env.KAN7_LOCAL_PG_PORT;
@@ -73,8 +74,8 @@ for (const upgrade of pgPort ? [false] : [false, true]) {
             values ('${legacyDraft}', '${owner}', '${owner}', 'confirmed', 1);
           insert into storage.objects values ('prescription-images-v1', '${owner}/${legacyDraft}',
             '{"size":5242881,"mimetype":"image/png","eTag":"legacy"}');
-          insert into public.prescriptions(draft_id,patient_id,uploader_id,image_path,image_content_type,image_size_bytes)
-            values ('${legacyDraft}','${owner}','${owner}','${owner}/${legacyDraft}','image/png',5242881);
+          insert into public.prescriptions(id,draft_id,patient_id,uploader_id,image_path,image_content_type,image_size_bytes)
+            values ('${legacyPrescription}','${legacyDraft}','${owner}','${owner}','${owner}/${legacyDraft}','image/png',5242881);
           insert into public.prescription_request_results values ('${owner}','confirm','legacy',
             jsonb_build_object('draft_id','${legacyDraft}','version',1), '{"legacy":true}');
         `);
@@ -174,7 +175,10 @@ for (const upgrade of pgPort ? [false] : [false, true]) {
       assert.equal(constraint.convalidated, !upgrade);
       assert.equal((await rows("select count(*)::int as count from pg_indexes where indexname in ('prescription_drafts_patient_id_idx', 'prescription_drafts_uploader_id_idx', 'prescriptions_patient_id_idx', 'prescriptions_uploader_id_idx')"))[0].count, 4);
       if (upgrade) {
-        assert.equal((await rows('select image_size_bytes from public.prescriptions'))[0].image_size_bytes, 5242881);
+        assert.deepEqual(await rows(
+          'select image_size_bytes from public.prescriptions where patient_id = $1 and id = $2',
+          [owner, legacyPrescription],
+        ), [{ image_size_bytes: 5242881 }]);
         assert.equal((await rows('select metadata from storage.objects'))[0].metadata.size, 5242881);
         assert.deepEqual(await write(legacyDraft, null, 'legacy'), { legacy: true });
         await assert.rejects(db.exec('alter table public.prescriptions validate constraint prescription_image_size_5_mib'),
