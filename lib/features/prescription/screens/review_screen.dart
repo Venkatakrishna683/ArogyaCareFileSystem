@@ -41,8 +41,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
       orElse: () => _draft,
     );
 
+    // ✅ FIX - Review comment: saved (confirmed) draft ni malli review cheyyakudadhu
+    // Backend 409 isthundhi, provider failed ga marchi terminal state corrupt chesthundhi
     final bool canReview =
-        current.status == DraftStatus.saved ||
         current.status == DraftStatus.reviewRequired ||
         current.status == DraftStatus.scanning;
     final bool canConfirm = current.status == DraftStatus.reviewRequired;
@@ -171,6 +172,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
     PrescriptionProvider provider,
     PrescriptionDraft draft,
   ) async {
+    // ✅ FIX - Safety guard: saved draft ni review cheyyakudadhu
+    if (draft.status == DraftStatus.saved) return;
     setState(() {
       _isBusy = true;
       _errorKey = null;
@@ -188,6 +191,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
     PrescriptionProvider provider,
     PrescriptionDraft draft,
   ) async {
+    if (draft.status == DraftStatus.saved) return;
     setState(() {
       _isBusy = true;
       _errorKey = null;

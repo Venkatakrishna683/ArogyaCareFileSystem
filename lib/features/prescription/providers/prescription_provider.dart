@@ -27,6 +27,8 @@ class PrescriptionProvider extends ChangeNotifier {
   String? lastErrorKey;
   String? pendingImagePath;
   int pendingFileSize = 0;
+  // ✅ FIX Comment 3 - Web lo File() ledu, bytes save chesukovali upload kosam
+  Uint8List? pendingBytes;
 
   void _setLoading(bool v) {
     isLoading = v;
@@ -40,17 +42,50 @@ class PrescriptionProvider extends ChangeNotifier {
 
   void clearError() => _setError(null);
 
+  // ✅ FIX Comment 2 - Extension batti correct mime, HEIC ni jpeg ani cheppakudadhu
+  // Backend only PNG / JPEG / WEBP accept chesthundhi
+  String? _mimeForPath(String path) {
+    final String lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      return 'image/jpeg';
+    }
+    return null; // HEIC / HEIF / vere format
+  }
+
   // AC3 + AC4 - App start / Login ayaka - ee user drafts matrame load
   Future<void> loadDrafts(String userId) async {
     drafts = await _storage.loadDraftsForUser(userId);
     notifyListeners();
+    // ✅ FIX Comment 4 - Android lost data recovery init lone call cheyyali
+    await _recoverLostPickerData();
   }
 
-  // AC4 - SignOut ayithe UI list clear - file matram undali - malli login ayithe vasthundhi
+  // ✅ FIX Comment 4 - Picker interrupt ayyi app kill ayithe image recover cheyyi
+  Future<void> _recoverLostPickerData() async {
+    if (kIsWeb) return;
+    try {
+      final XFile? lost = await _picker.retrieveLostData();
+      if (lost == null) return;
+      if (_mimeForPath(lost.path) == null) {
+        _setError('invalidFile');
+        return;
+      }
+      pendingFileSize = await lost.length();
+      pendingImagePath = lost.path;
+      notifyListeners();
+    } catch (_) {
+      // Recovery fail ayina app crash avvakuudadhu
+    }
+  }
+
+  // AC4 - SignOut ayithe UI list clear
   void clearForSignOut() {
     drafts = [];
     pendingImagePath = null;
     pendingFileSize = 0;
+    pendingBytes = null;
     lastErrorKey = null;
     notifyListeners();
   }
@@ -67,12 +102,18 @@ class PrescriptionProvider extends ChangeNotifier {
           : await _picker.pickFromGallery();
       if (picked == null) return null;
 
-      // ✅ FIX - Web lo File(path).length() work avvadu
-      // Pick ayina ventane size teesukovali - XFile.length() web lo kuda work avuthundhi
+      // ✅ FIX Comment 2 - HEIC ni ikkade aapeyyi, .jpg ani marchakudadhu
+      if (_mimeForPath(picked.path) == null &&
+          _mimeForPath(picked.name) == null) {
+        _setError('invalidFile');
+        return null;
+      }
+
       pendingFileSize = await picked.length();
 
-      // ✅ FIX - Web / Chrome lo crop support ledu - crop chesthe fail avuthundhi
       if (kIsWeb) {
+        // ✅ FIX Comment 3 - Web upload kosam bytes save chesuko
+        pendingBytes = await picked.readAsBytes();
         pendingImagePath = picked.path;
         notifyListeners();
         return pendingImagePath;
@@ -82,7 +123,6 @@ class PrescriptionProvider extends ChangeNotifier {
         sourcePath: picked.path,
         context: context,
       );
-      // Crop cancel cheste original photo ne preview lo chupinchu
       pendingImagePath = cropped ?? picked.path;
       notifyListeners();
       return pendingImagePath;
@@ -101,11 +141,11 @@ class PrescriptionProvider extends ChangeNotifier {
   void discardPending() {
     pendingImagePath = null;
     pendingFileSize = 0;
+    pendingBytes = null;
     notifyListeners();
   }
 
-  // F04 Confirm - Private copy + Local draft create - Backend ki inka velladhu
-  // AC3 - File ni private folder ki copy chesaka matrame draft create
+  // F04 Confirm - Private copy + Local draft create
   Future<PrescriptionDraft?> confirmPending({
     required String userId,
     required String patientId,
@@ -116,6 +156,12 @@ class PrescriptionProvider extends ChangeNotifier {
       _setError('noImageSelected');
       return null;
     }
+    // ✅ FIX Comment 2 - Source path nunchi mime, private copy .jpg ayina nammakudadhu
+    final String? mime = _mimeForPath(path);
+    if (mime == null) {
+      _setError('invalidFile');
+      return null;
+    }
     try {
       _setLoading(true);
       final String requestId = _uuid.v4();
@@ -123,13 +169,8 @@ class PrescriptionProvider extends ChangeNotifier {
         sourcePath: path,
         requestId: requestId,
       );
-      // ✅ FIX - Web lo File(privatePath).length() work avvadu - blob URL kabatti
-      // Pick time lo save chesina pendingFileSize ne vadali
       final int size =
           kIsWeb ? pendingFileSize : await File(privatePath).length();
-      final String mime = privatePath.toLowerCase().endsWith('.png')
-          ? 'image/png'
-          : 'image/jpeg';
       final DateTime now = DateTime.now();
       final PrescriptionDraft draft = PrescriptionDraft(
         requestId: requestId,
@@ -146,6 +187,7 @@ class PrescriptionProvider extends ChangeNotifier {
       drafts = [...drafts, draft];
       pendingImagePath = null;
       pendingFileSize = 0;
+      // Web bytes syncDraft varaku unchali, ikkada clear cheyyakudadhu
       _setLoading(false);
       return draft;
     } on StorageException catch (e) {
@@ -160,9 +202,9 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   // M1-03 Sync - Create -> PUT Image -> GET Version
-  // DraftId unte create malli cheyyakudadhu - AC7
   Future<bool> syncDraft(PrescriptionDraft draft) async {
     clearError();
+    if (draft.status == DraftStatus.saved) return true;
     try {
       _setLoading(true);
       PrescriptionDraft current = draft;
@@ -188,18 +230,25 @@ class PrescriptionProvider extends ChangeNotifier {
         notifyListeners();
       }
 
-      // Image already upload ayithe malli upload cheyyakudadhu - 409 vasthundhi
-      // Status uploading / queued unte matrame upload
-      // ✅ FIX - Web lo File(localPath) work avvadu - blob kabatti upload skip
-      // Web test lo draft queued/uploading lo ne undali - backend upload mobile lo test cheyyali
-      if (!kIsWeb &&
-          (current.status == DraftStatus.queued ||
-              current.status == DraftStatus.uploading)) {
-        await _api.uploadImage(
-          draftId: draftId,
-          file: File(current.localPath),
-          mimeType: current.mimeType,
-        );
+      // ✅ FIX Comment 3 - Web lo kuda upload cheyyali, skip cheyyakudadhu
+      if (current.status == DraftStatus.queued ||
+          current.status == DraftStatus.uploading) {
+        if (kIsWeb) {
+          final Uint8List bytes = pendingBytes ??
+              await XFile(current.localPath).readAsBytes();
+          await _api.uploadImageBytes(
+            draftId: draftId,
+            bytes: bytes,
+            mimeType: current.mimeType,
+          );
+          pendingBytes = null;
+        } else {
+          await _api.uploadImage(
+            draftId: draftId,
+            file: File(current.localPath),
+            mimeType: current.mimeType,
+          );
+        }
         current = current.copyWith(
           status: DraftStatus.scanning,
           updatedAt: DateTime.now(),
@@ -225,7 +274,6 @@ class PrescriptionProvider extends ChangeNotifier {
     }
   }
 
-  // F05 - Status refresh - Backend nunchi version + status teesuko
   Future<int?> fetchVersion(PrescriptionDraft draft) async {
     final String? draftId = draft.draftId;
     if (draftId == null) return null;
@@ -241,10 +289,10 @@ class PrescriptionProvider extends ChangeNotifier {
     }
   }
 
-  // F06 - Step 1 - Review matrame - Confirm cheyyadhu
-  // Backend: POST /v1/drafts/{draftId}/review {version}
   Future<bool> reviewDraft(PrescriptionDraft draft) async {
     clearError();
+    // ✅ FIX Comment 1 - Saved draft ni review cheyyakudadhu
+    if (draft.status == DraftStatus.saved) return true;
     final String? draftId = draft.draftId;
     if (draftId == null) {
       _setError('draftNotFound');
@@ -278,11 +326,9 @@ class PrescriptionProvider extends ChangeNotifier {
     }
   }
 
-  // F06 - Step 2 - Confirm matrame - Review ayyaka matrame call cheyyali
-  // Backend: POST /v1/drafts/{draftId}/confirm {version + Idempotency-Key = requestId}
-  // Review lekunda Confirm chesthe Backend 409 isthundhi
   Future<bool> confirmDraft(PrescriptionDraft draft) async {
     clearError();
+    if (draft.status == DraftStatus.saved) return true;
     final String? draftId = draft.draftId;
     if (draftId == null) {
       _setError('draftNotFound');
@@ -323,9 +369,9 @@ class PrescriptionProvider extends ChangeNotifier {
     }
   }
 
-  // Review -> Confirm - Backend rule: Review lekunda Confirm chesthe 409
   Future<bool> reviewAndConfirm(PrescriptionDraft draft) async {
     clearError();
+    if (draft.status == DraftStatus.saved) return true;
     final String? draftId = draft.draftId;
     if (draftId == null) {
       _setError('draftNotFound');
@@ -338,7 +384,6 @@ class PrescriptionProvider extends ChangeNotifier {
         throw const DraftApiException('draftFetchFailed');
       }
       await _api.reviewDraft(draftId: draftId, version: version);
-      // Review tarvatha version marochu - malli GET cheyyali
       final int? reviewedVersion = await fetchVersion(draft);
       final int confirmVersion = reviewedVersion ?? version;
       final Map<String, dynamic> confirmed = await _api.confirmDraft(
@@ -370,8 +415,8 @@ class PrescriptionProvider extends ChangeNotifier {
     }
   }
 
-  // AC7 - Retry - Ade requestId tho - kottha draft create cheyyakudadhu
   Future<bool> retryDraft(PrescriptionDraft draft) async {
+    if (draft.status == DraftStatus.saved) return true;
     final PrescriptionDraft toRetry = draft.copyWith(
       retryCount: draft.retryCount + 1,
       status: DraftStatus.queued,
@@ -403,6 +448,8 @@ class PrescriptionProvider extends ChangeNotifier {
     PrescriptionDraft draft,
     String errorKey,
   ) async {
+    // ✅ FIX Comment 1 - Saved terminal state ni failed ga marchakudadhu
+    if (draft.status == DraftStatus.saved) return;
     final PrescriptionDraft failed = draft.copyWith(
       status: DraftStatus.failed,
       updatedAt: DateTime.now(),
@@ -422,7 +469,6 @@ class PrescriptionProvider extends ChangeNotifier {
     ]) {
       final dynamic v = data[key];
       if (v is String && v.isNotEmpty) return v;
-      // Backend konni sarlu nested data lo isthundhi
       final dynamic nested = data['data'];
       if (nested is Map<String, dynamic>) {
         final dynamic nv = nested[key];

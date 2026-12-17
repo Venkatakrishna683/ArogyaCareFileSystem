@@ -76,6 +76,7 @@ class PrescriptionPickerService {
   }
 
   // Android lo app kill ayina / picker interrupt ayina - F04 picker interruption
+  // ✅ FIX Comment 4 - Idhi provider loadDrafts() nunchi call avuthundhi
   Future<XFile?> retrieveLostData() async {
     // ✅ FIX - Web lo retrieveLostData work avvadu - call cheyyakudadhu
     if (kIsWeb) return null;
@@ -86,6 +87,8 @@ class PrescriptionPickerService {
       if (file == null) return null;
       await _validate(file);
       return file;
+    } on PickerException {
+      rethrow;
     } catch (_) {
       return null;
     }
@@ -94,15 +97,16 @@ class PrescriptionPickerService {
   Future<void> _validate(XFile file) async {
     // ✅ FIX - Web lo file.path = blob:... - extension undadhu
     // file.name lo matrame real name + extension untundhi
-    // Ex: Web lo path = blob:http://localhost/xxx, name = test-prescription.jpg
     final String nameToCheck =
         kIsWeb ? file.name.toLowerCase() : file.path.toLowerCase();
 
+    // ✅ FIX Comment 2 - HEIC allow cheyyakudadhu
+    // Backend M1-03 only PNG / JPEG / WEBP accept chesthundhi
+    // HEIC ni .jpg ani pampithe MIME mismatch tho 422 vasthundhi
     final bool isImage = nameToCheck.endsWith('.jpg') ||
         nameToCheck.endsWith('.jpeg') ||
         nameToCheck.endsWith('.png') ||
-        nameToCheck.endsWith('.webp') ||
-        nameToCheck.endsWith('.heic');
+        nameToCheck.endsWith('.webp');
 
     if (!isImage) {
       throw const PickerException('invalidFile');
