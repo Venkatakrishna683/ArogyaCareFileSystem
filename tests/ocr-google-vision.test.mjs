@@ -1,3 +1,4 @@
+import { visionResponse } from './fixtures/vision-response.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractOcr } from '../supabase/functions/_shared/ocr.ts';
@@ -14,17 +15,6 @@ const cases = [
   ['hi', 'दवा: काल्पनिक ज़ॉरवेक्स सी | खुराक: २ mg | अवधि: ५ दिन', '५ दिन'],
   ['kn', 'ಔಷಧಿ: ಕಾಲ್ಪನಿಕ ಝೋರ್ವೆಕ್ಸ್ ಡಿ | ಡೋಸ್: ೨ mg | ಅವಧಿ: ೫ ದಿನಗಳು', '೫ ದಿನಗಳು'],
 ];
-
-function visionResponse(text, languages = ['en'], confidence = 0.98) {
-  return { responses: [{ fullTextAnnotation: { text, pages: [{
-    property: { detectedLanguages: languages.map((languageCode) => ({ languageCode })) },
-    blocks: [{ paragraphs: text.split('\n').map((line) => ({ words: line.split(' ').map((word) => ({
-      confidence, symbols: [...word].map((text, i, letters) => ({
-        text, ...(i === letters.length - 1 ? { property: { detectedBreak: { type: 'SPACE' } } } : {}),
-      })),
-    })) })) }],
-  }] } }] };
-}
 
 const noNetwork = () => { throw new Error('Unexpected network'); };
 const token = async () => 'mock-token';

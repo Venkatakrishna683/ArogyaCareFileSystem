@@ -1,3 +1,5 @@
+import { visionResponse } from './fixtures/vision-response.mjs';
+import { runOcrOnce } from '../supabase/workers/ocr-worker.ts';
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
@@ -210,7 +212,7 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       assert.equal(await scalar('select error_code as value from kan10_private.ocr_jobs where id = $1', [lease.jobId]), 'IMAGE_CHANGED');
     });
 
-    await t.test('signed HTTP start, fixture worker and scoped polling across client contracts', async () => {
+    await t.test('signed HTTP start, fixture and Vision workers and scoped polling across client contracts', async () => {
       const original = await readFile(new URL('../docs/kan-7/fixtures/valid.png', import.meta.url));
       const inputs = [...readable, mixedScript, missing, malformed, unreadable, { ...readable[0], sourceLanguage: 'fr' }];
       const fixtures = new Map();
@@ -356,6 +358,66 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       assert.equal((await send(id, '/ocr', { ...opts, body: { action: 'retry', version: 1 }, requestKey: 'retry' })).status, 202);
       assert.equal(await invokeWorker(), 'draft_ready');
       assert.equal((await projection(id).then((r) => r.json())).ocr.resultVersion, 2);
+
+      // Exercise the opt-in worker through signed enqueue, real SQL and scoped polling.
+      for (const scenario of ['success', 'network', 'unreadable', 'unsupported', 'changed']) {
+        const id = await draft();
+        images.set(id, image);
+        await sql('update storage.objects set metadata = $1 where name = $2',
+          [{ eTag: proof.etag, size: image.bytes.length, mimetype: image.mime }, actor + '/' + id]);
+        const accepted = await send(id, '/ocr', { ...opts, requestKey: 'vision-' + scenario });
+        assert.equal(accepted.status, 202);
+        const ticket = await accepted.json();
+        const calls = [];
+        const worker = () => as('kan10_worker', () => runOcrOnce(db, {
+          env: { KAN10_OCR_PROVIDER: 'google-vision' }, fixture: provider,
+          storage: {
+            origin: 'https://storage.invalid',
+            signedUrl: async (lease) => {
+              calls.push(lease);
+              return 'https://storage.invalid/storage/v1/object/sign/prescription-images-v1/' +
+                actor + '/' + id + '?token=synthetic';
+            },
+            transport: async () => new Response(scenario === 'changed' ? new Uint8Array(image.bytes.length) : image.bytes,
+              { headers: { 'content-type': image.mime } }),
+          },
+          vision: {
+            accessToken: async () => 'mock-token',
+            transport: async (url, request) => {
+              calls.push({ url, body: JSON.parse(request.body) });
+              if (scenario === 'network') throw new Error('sensitive upstream message');
+              if (scenario === 'unreadable') return Response.json({ responses: [{}] });
+              return Response.json(visionResponse('Medicine: Synthetic', [scenario === 'unsupported' ? 'fr' : 'en']));
+            },
+          },
+        }));
+        const state = await worker();
+        assert.equal(calls[0].jobId, ticket.jobId);
+        assert.ok(calls[0].leaseFence);
+        assert.equal(calls.length, scenario === 'changed' ? 1 : 2);
+        if (calls[1]) {
+          assert.equal(calls[1].url, 'https://vision.googleapis.com/v1/images:annotate');
+          assert.equal(calls[1].body.requests[0].image.content, Buffer.from(image.bytes).toString('base64'));
+        }
+        assert.equal((await projection(id, { token: 'other' })).status, 404);
+        if (scenario === 'network') {
+          assert.equal(state, 'queued');
+          for (let attempt = 2; attempt <= 3; attempt++) {
+            await sql('update kan10_private.ocr_jobs set next_attempt_at = clock_timestamp() where id = $1', [ticket.jobId]);
+            assert.equal(await worker(), attempt === 2 ? 'queued' : 'manual_entry_required');
+          }
+        }
+        const { ocr } = await projection(id).then((r) => r.json());
+        if (scenario === 'success') {
+          assert.equal(state, 'draft_ready');
+          assert.equal(ocr.result.rows[0].name.value, 'Synthetic');
+        } else {
+          assert.equal(ocr.status, 'manual_entry_required');
+          assert.equal(ocr.error.code, { network: 'PROVIDER_ERROR', unreadable: 'UNREADABLE_IMAGE',
+            unsupported: 'UNSUPPORTED_LANGUAGE', changed: 'IMAGE_CHANGED' }[scenario]);
+          assert.equal(ocr.canRetry, scenario === 'network');
+        }
+      }
 
       const mismatch = await draft();
       images.set(mismatch, image);
