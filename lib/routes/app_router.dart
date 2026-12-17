@@ -3,6 +3,7 @@ import '../features/auth/screens/language_screen.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/otp_screen.dart';
 import '../features/auth/screens/role_screen.dart';
+import '../features/auth/screens/pending_approval_screen.dart';
 import '../features/home/screens/home_screen.dart';
 import '../features/upload/screens/upload_screen.dart';
 import '../features/prescriptions/screens/prescription_list_screen.dart';
@@ -25,6 +26,9 @@ class AppRouter {
           return OtpScreen(phone: phone);
         }),
         GoRoute(path: '/role', builder: (c, s) => const RoleScreen()),
+        // ✅ FIX - Task 2 AC3 - Doctor / Pharmacy Unapproved -> /pending
+        // Idi lekapothe RoleScreen nundi context.go('/pending') cheste error vasthundhi
+        GoRoute(path: '/pending', builder: (c, s) => const PendingApprovalScreen()),
         GoRoute(path: '/home', builder: (c, s) => const HomeScreen()),
         GoRoute(path: '/upload', builder: (c, s) => const UploadScreen()),
         GoRoute(path: '/prescriptions', builder: (c, s) => const PrescriptionListScreen()),
