@@ -3,12 +3,14 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
 };
 
 serve(async (req) => {
   try {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+    // FIX - Method Guard - GET Matrame! POST/PUT/DELETE -> 405! - Mutation Vaddu!
+    if (req.method !== "GET") return new Response(JSON.stringify({ error: "METHOD_NOT_ALLOWED" }), { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const authHeader = req.headers.get("Authorization");
     const apikeyHeader = req.headers.get("apikey")!;
     const baseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -21,7 +23,6 @@ serve(async (req) => {
     const userId = user.id;
     let rawPhone = user.phone || user.user_metadata?.phone || (user.email ? user.email.split("@")[0] : "") || "";
     const authPhone = rawPhone.replace("+91", "").replace("+", "").slice(-10);
-    // FIX - Service Role for DB - User Token tho PATCH Block Avthundi!
     const dbHeaders = { apikey: serviceKey, Authorization: "Bearer " + serviceKey };
     const getRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId + "&select=*", { headers: dbHeaders });
     let rows = await getRes.json();
@@ -39,7 +40,6 @@ serve(async (req) => {
       }
     }
     if (profile && !profile.phone && authPhone) {
-      // FIX - Blocking Review - PATCH Fail Ayithe Success Cheppakudadhu!
       const patchRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { ...dbHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ phone: authPhone }) });
       if (!patchRes.ok) return new Response(JSON.stringify({ error: "PHONE_BACKFILL_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       profile.phone = authPhone;

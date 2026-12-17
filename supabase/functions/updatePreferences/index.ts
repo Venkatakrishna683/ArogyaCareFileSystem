@@ -28,7 +28,11 @@ serve(async (req) => {
     const userId = user.id;
     if (!userId) return new Response(JSON.stringify({ success: false, error: "UNAUTHORIZED" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const upd: any = { locale: locale };
-    if (typeof body.requested_role === "string") upd.requested_role = body.requested_role;
+    // FIX - requested_role - Validate! - Any String - Vaddu!
+    if (typeof body.requested_role !== "undefined") {
+      if (typeof body.requested_role !== "string" || !["Patient", "Family Member", "Doctor", "Pharmacy", "Hospital Admin"].includes(body.requested_role)) return new Response(JSON.stringify({ success: false, error: "INVALID_ROLE" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      upd.requested_role = body.requested_role;
+    }
     const dbHeaders = { apikey: serviceKey, Authorization: "Bearer " + serviceKey };
     const patchRes = await fetch(baseUrl + "/rest/v1/users?user_id=eq." + userId, { method: "PATCH", headers: { ...dbHeaders, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify(upd) });
     // FIX 2 - patchRes.ok Check! - DB Fail -> 500, Not 404!

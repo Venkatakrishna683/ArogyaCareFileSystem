@@ -13,7 +13,6 @@ serve(async (req) => {
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object" || typeof body.phone !== "string" || typeof body.otp !== "string") return new Response(JSON.stringify({ success: false, error: "INVALID_PAYLOAD" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     const { phone, otp } = body;
-    // FIX - Strict Phone - Extra digits / letters - Reject!
     const trimmed = phone.trim();
     let p10 = "";
     if (/^[0-9]{10}$/.test(trimmed)) p10 = trimmed;
@@ -64,9 +63,14 @@ serve(async (req) => {
       return new Response(JSON.stringify({ success: true, access_token: session.access_token, refresh_token: session.refresh_token }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     } catch (e) {
       if (otpRowId) {
-        const delUrl = baseUrl + "/rest/v1/demo_otp_used?id=eq." + otpRowId;
-        const delRes = await fetch(delUrl, { method: "DELETE", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey } });
-        if (!delRes.ok) return new Response(JSON.stringify({ success: false, error: "OTP_ROLLBACK_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        // FIX - Rollback - Network Throw - Ayina - OTP_ROLLBACK_FAILED!
+        try {
+          const delUrl = baseUrl + "/rest/v1/demo_otp_used?id=eq." + otpRowId;
+          const delRes = await fetch(delUrl, { method: "DELETE", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey } });
+          if (!delRes.ok) return new Response(JSON.stringify({ success: false, error: "OTP_ROLLBACK_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        } catch (_rollbackErr) {
+          return new Response(JSON.stringify({ success: false, error: "OTP_ROLLBACK_FAILED" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
       }
       return new Response(JSON.stringify({ success: false, error: "LOGIN_FAILED", detail: String(e) }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
