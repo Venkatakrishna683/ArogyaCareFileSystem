@@ -155,3 +155,31 @@ test('the existing deadline aborts the injected transport', async () => {
   assert.deepEqual(await extractOcr(provider, image, 20), manual('TIMEOUT', true));
   assert.equal(aborted, true);
 });
+
+test('free-form and multiline prescriptions do not invent schedule or quantity fields', async () => {
+  const read = text => extractOcr(mockProvider(visionResponse(text)), image);
+  for (const text of ['Tab. Fictional-A 500 mg 1-0-1 x 5 days', '1. Fictional-B 10 mg twice daily for 7 days (14 tablets)']) {
+    assert.deepEqual(await read(text), manual('UNREADABLE_IMAGE'));
+  }
+  const { result } = await read('Medicine: Fictional-C\nDose: 1 tablet\nDuration: 5 days');
+  assert.equal(result.rows[0].name.value, 'Fictional-C');
+  assert.ok(result.rows.every(row => row.dose.value === null && row.duration_days.value === null));
+
+  const labeled = await read('Medicine: Fictional-D | Dose: 1 tablet | Duration: 5 days | Frequency: twice daily | Qty: 10');
+  const [row] = labeled.result.rows;
+  assert.deepEqual(Object.keys(row).sort(), ['dose', 'duration_days', 'name']);
+  assert.ok(Object.values(row).every(field => field.value === null && field.reviewFlag === 'uncertain'));
+  assert.equal(row.dose.provenance.snippet, '1 tablet');
+  const plain = await read('Medicine: Fictional-D | Dose: 1 tablet | Duration: 5 days');
+  assert.equal(plain.result.rows[0].dose.value, '1 tablet');
+  assert.equal(plain.result.rows[0].duration_days.value, 5);
+});
+
+test('a labeled line containing instructions is uncertain, not a verified medicine name', async () => {
+  for (const name of ['Fictional-A 500 mg 1-0-1 x 5 days', 'Fictional-B twice daily for 7 days',
+    'Fictional-C 1-0-1', 'Fictional-D 10 tablets']) {
+    const { result } = await extractOcr(mockProvider(visionResponse('Medicine: ' + name + ' | Dose: 1 tablet')), image);
+    assert.deepEqual(result.rows[0].name, { value: null, reviewFlag: 'uncertain', provenance: { snippet: name } });
+    assert.equal(result.rows[0].dose.value, null);
+  }
+});

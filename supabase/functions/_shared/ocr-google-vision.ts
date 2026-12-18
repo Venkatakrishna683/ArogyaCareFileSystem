@@ -56,6 +56,9 @@ function field<T>(snippets: string[] | undefined, trusted: boolean, parse: (text
   return { value, reviewFlag: value === null ? "uncertain" : "none", provenance: { snippet: snippet.slice(0, 250) } };
 }
 
+// High character confidence does not separate a name from embedded directions.
+const instructions = /(?:\p{Nd}\s*-\s*\p{Nd}\s*-\s*\p{Nd}|(?:^|\s)(?:once|twice|daily|weekly|nightly|tablets?|capsules?|days?|weeks?|qty|quantity)(?:\s|$)|\p{Nd}\s*(?:days?|weeks?|tablets?|capsules?|రోజులు|दिन|ದಿನಗಳು)(?:\s|$))/iu;
+
 function medicineRow(line: string, trusted: boolean): MedicineRow | null {
   const fields = new Map<keyof MedicineRow, string[]>();
   let allLabeled = true;
@@ -73,7 +76,7 @@ function medicineRow(line: string, trusted: boolean): MedicineRow | null {
   if (fields.size === 0) return null;
   const singleRow = trusted && allLabeled && ![...fields.values()].some((values) => values.length > 1);
   const name = field(fields.get("name"), singleRow, (text) =>
-    /^(?=.*\p{L})[\p{L}\p{M}\p{N} .’'-]+$/u.test(text) &&
+    !instructions.test(text) && /^(?=.*\p{L})[\p{L}\p{M}\p{N} .’'-]+$/u.test(text) &&
       !/(?:^|\s)(?:or|and|లేదా|మరియు|या|और|ಅಥವಾ|ಮತ್ತು)(?:\s|$)/iu.test(text) ? text : null);
   // A valid dose or duration still needs an unambiguous medicine association.
   return {

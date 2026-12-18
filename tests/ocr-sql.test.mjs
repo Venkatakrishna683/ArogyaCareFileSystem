@@ -156,6 +156,59 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       assert.equal(await scalar('select count(*)::int as value from kan10_private.ocr_results'), 0);
     });
 
+    const readOcr = async id => (await as('service_role', () =>
+      scalar('select public.kan10_read_ocr($1,$2) as value', signed('ocr_read', actor, null, { draft_id: id })))).ocr;
+    const expire = async job => {
+      await sql("update kan10_private.ocr_jobs set expires_at = clock_timestamp() - interval '1 second' where id = $1", [job]);
+      assert.equal(await claim(), null);
+    };
+
+    await t.test('retry follows projection after expiration, replay and draft edits', async () => {
+      const id = await draft();
+      const job = await start(id);
+      await expire(job);
+      const expired = await readOcr(id);
+      assert.equal(expired.error.code, 'JOB_EXPIRED');
+      assert.equal(expired.canRetry, true);
+      const retry = await start(id, 'retry', { action: 'retry' });
+      assert.notEqual(retry, job);
+      assert.equal(await start(id, 'retry', { action: 'retry' }), retry);
+      await expire(retry);
+      await edit(id);
+      const changed = await readOcr(id);
+      assert.equal(changed.status, 'superseded');
+      assert.equal(changed.canRetry, false);
+      await assert.rejects(start(id, 'changed', { version: 2, action: 'retry' }), { code: 'PT409' });
+      await start(id, 'fresh', { version: 2 });
+      assert.equal(await complete(await claim()), 'draft_ready');
+    });
+
+    await t.test('new retry keys are refused while queued or processing and after success', async () => {
+      const id = await draft();
+      await start(id);
+      const checkDenied = async state => {
+        const projection = await readOcr(id);
+        assert.equal(projection.status, state);
+        assert.equal(projection.canRetry, false);
+        await assert.rejects(start(id, state, { action: 'retry' }), { code: 'PT409' });
+      };
+      await checkDenied('queued');
+      const lease = await claim();
+      await checkDenied('processing');
+      await complete(lease);
+      await checkDenied('draft_ready');
+    });
+
+    await t.test('a replaced image cannot inherit retry eligibility', async () => {
+      const id = await draft();
+      await expire(await start(id));
+      const replacement = { ...proof, etag: '"replacement"', sha256: 'cd'.repeat(32) };
+      await sql('update storage.objects set metadata = $1 where name = $2',
+        [{ eTag: replacement.etag, size: proof.size, mimetype: proof.mime }, actor + '/' + id]);
+      assert.equal((await readOcr(id)).canRetry, false);
+      await assert.rejects(start(id, 'replacement', { action: 'retry', image_proof: replacement }), { code: 'PT409' });
+    });
+
     await t.test('expired lease is reclaimed with a fresh fence and retries stay bounded', async () => {
       const id = await draft();
       const job = await start(id);
@@ -169,6 +222,7 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       assert.equal(await claim(), null);
       await sql('update kan10_private.ocr_jobs set next_attempt_at = clock_timestamp() where id = $1', [job]);
       assert.equal(await fail(await claim(), 'TIMEOUT'), 'manual_entry_required');
+      assert.equal((await readOcr(id)).canRetry, true);
       const retry = await start(id, 'retry', { action: 'retry' });
       assert.notEqual(retry, job);
       const current = await claim();
@@ -202,6 +256,8 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
             signed('confirm', actor, 'confirm-' + id, { draft_id: id, version: 1, image_proof })));
         }
         assert.equal(await complete(lease), 'superseded');
+        assert.equal((await readOcr(id)).canRetry, false);
+        await assert.rejects(start(id, 'late-retry', { action: 'retry' }), { code: 'PT409' });
         await assert.rejects(start(id, 'late'), { code: 'PT409' });
       }
       id = await draft();
