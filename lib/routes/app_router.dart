@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../features/auth/providers/auth_provider.dart';
@@ -18,7 +19,22 @@ import '../features/prescription/screens/capture_screen.dart';
 import '../features/prescription/screens/upload_status_screen.dart';
 
 class AppRouter {
-  // FIXED - AC7 - startRoute tho router - Idi ledu kabatte main.dart error vachindhi
+  // ✅ FIX Comment 3 - Identifier guard
+  // Profile load avvakapothe / userId empty ayithe
+  // capture / queue open avvakudadhu, login ki redirect cheyyali
+  // Empty patientId tho API request / local draft create avvakudadhu
+  static String? _guardPrescriptionRoute(
+    BuildContext context,
+    GoRouterState state,
+  ) {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final String userId = auth.profile?.userId ?? '';
+    if (userId.isEmpty) {
+      return '/login';
+    }
+    return null;
+  }
+
   static GoRouter getRouter(String startRoute) {
     return GoRouter(
       initialLocation: startRoute,
@@ -30,32 +46,45 @@ class AppRouter {
           return OtpScreen(phone: phone);
         }),
         GoRoute(path: '/role', builder: (c, s) => const RoleScreen()),
-        // ✅ FIX - Task 2 AC3 - Doctor / Pharmacy Unapproved -> /pending
-        // Idi lekapothe RoleScreen nundi context.go('/pending') cheste error vasthundhi
-        GoRoute(path: '/pending', builder: (c, s) => const PendingApprovalScreen()),
+        GoRoute(
+            path: '/pending',
+            builder: (c, s) => const PendingApprovalScreen()),
         GoRoute(path: '/home', builder: (c, s) => const HomeScreen()),
         GoRoute(path: '/upload', builder: (c, s) => const UploadScreen()),
-        GoRoute(path: '/prescriptions', builder: (c, s) => const PrescriptionListScreen()),
-        GoRoute(path: '/prescription-detail', builder: (c, s) => const PrescriptionDetailScreen()),
-        GoRoute(path: '/find-pharmacy', builder: (c, s) => const FindPharmacyScreen()),
+        GoRoute(
+            path: '/prescriptions',
+            builder: (c, s) => const PrescriptionListScreen()),
+        GoRoute(
+            path: '/prescription-detail',
+            builder: (c, s) => const PrescriptionDetailScreen()),
+        GoRoute(
+            path: '/find-pharmacy',
+            builder: (c, s) => const FindPharmacyScreen()),
         GoRoute(path: '/family', builder: (c, s) => const FamilyVaultScreen()),
         GoRoute(path: '/wallet', builder: (c, s) => const WalletScreen()),
-        GoRoute(path: '/reminders', builder: (c, s) => const ReminderScreen()),
-        // ✅ M1-04 - Capture + Queue - Old routes ni touch cheyyaledu
-        // userId / patientId - AuthProvider profile nunchi - ProfileModel lo field peru userId
+        GoRoute(
+            path: '/reminders', builder: (c, s) => const ReminderScreen()),
+
+        // ✅ M1-04 - Capture + Queue
+        // userId / patientId - AuthProvider profile nunchi
+        // ProfileModel lo field peru userId, patientId ga ade vaduthunnam
         GoRoute(
           path: '/capture',
+          // ✅ FIX - Builder kanna mundhe guard run avuthundhi
+          redirect: _guardPrescriptionRoute,
           builder: (c, s) {
             final auth = Provider.of<AuthProvider>(c, listen: false);
-            final String userId = auth.profile?.userId ?? '';
+            // Guard pass ayindhi ante userId empty kaadhu
+            final String userId = auth.profile!.userId;
             return CaptureScreen(userId: userId, patientId: userId);
           },
         ),
         GoRoute(
           path: '/prescription-queue',
+          redirect: _guardPrescriptionRoute,
           builder: (c, s) {
             final auth = Provider.of<AuthProvider>(c, listen: false);
-            final String userId = auth.profile?.userId ?? '';
+            final String userId = auth.profile!.userId;
             return UploadStatusScreen(userId: userId, patientId: userId);
           },
         ),
