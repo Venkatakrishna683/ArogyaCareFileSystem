@@ -57,8 +57,10 @@ The worker checks the signed path and blocks redirects. It limits the streamed
 download to the claimed size (maximum 5 MiB), verifies MIME and SHA-256, then
 invokes Vision. Downloads and provider calls each have a 10-second deadline.
 SQL remains authoritative for fencing and retries. TIMEOUT and PROVIDER_ERROR
-can queue up to three total attempts, including provider errors that share
-the same database code. Other image or output errors require manual entry.
+allow three total attempts. After exhaustion, a new retry request is allowed.
+Terminal provider failures persist as PROVIDER_REJECTED and require manual
+entry immediately. GET exposes PROVIDER_ERROR with canRetry=false for these
+failures, preserving the public error enum. Replaying the same request key returns the original job.
 
 ### Local checks
 

@@ -126,7 +126,12 @@ export async function runOcrOnce(db: WorkerConnection, options: WorkerOptions) {
   const budget = storage ? Math.min(10_000, leaseEnd - Date.now()) : 10_000;
   if (budget <= 0) return await fail("TIMEOUT");
   const outcome = await extractOcr(provider, image, budget);
-  if (outcome.status === "manual_entry_required") return await fail(outcome.error.code);
+  if (outcome.status === "manual_entry_required") {
+    const { code } = outcome.error;
+    // SQL derives retry eligibility from the persisted code alone.
+    return await fail(!outcome.canRetry && (code === "PROVIDER_ERROR" || code === "TIMEOUT")
+      ? "PROVIDER_REJECTED" : code);
+  }
   return (await db.query("select kan10_private.complete_ocr($1, $2, $3, $4) as value",
     [jobId, leaseFence, digest, outcome.result])).rows[0]?.value;
 }

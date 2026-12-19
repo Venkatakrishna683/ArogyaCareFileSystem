@@ -18,7 +18,9 @@ const port = process.env.KAN10_LOCAL_PG_PORT;
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
 const phase = files.findIndex((name) => name.endsWith('_kan10_ocr_database_foundation.sql'));
-assert.ok(phase > 0);
+const terminal = files.indexOf('20261219000000_kan10_terminal_provider_error.sql');
+assert.ok(phase > 0 && terminal > phase);
+assert.equal(files[terminal - 1], '20261218000000_kan10_retry_eligibility.sql');
 const actor = '10000000-0000-4000-8000-000000000001';
 const other = '10000000-0000-4000-8000-000000000002';
 const key = randomBytes(32);
@@ -76,6 +78,8 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       alter table storage.objects enable row level security;
       grant usage on schema storage to authenticated, service_role;
       grant select, insert, update, delete on storage.objects to authenticated, service_role;
+      -- Synthetic Auth prerequisite for the M1-05 demo migration.
+      insert into auth.users values ('11111111-1111-1111-1111-111111111111');
       insert into auth.users values ('${actor}'), ('${other}');
     `);
     const apply = async (names) => {
@@ -92,7 +96,7 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
     if (mode === 'upgrade') {
       await apply(files.slice(0, phase));
       oldDraft = await draft();
-      await apply(files.slice(phase));
+      await apply(files.slice(phase, terminal));
     } else {
       await apply(files);
     }
@@ -111,6 +115,14 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       signed('edit', actor, null, { draft_id: id, version: 1, details: {}, medicines: [{ name: 'Human edit' }] })));
     const state = (id) => scalar('select state as value from kan10_private.ocr_jobs where id = $1', [id]);
 
+    if (mode === 'upgrade') {
+      const pending = await start(await draft());
+      await apply(files.slice(terminal));
+      const lease = await claim();
+      assert.equal(lease.jobId, pending);
+      assert.equal(await fail(lease, 'PROVIDER_REJECTED'), 'manual_entry_required');
+    }
+
     await t.test('private ACLs and verified patient isolation', async () => {
       const id = oldDraft ?? await draft();
       const args = signed('ocr_start', actor, 'start', payload(id));
@@ -128,7 +140,7 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       await assert.rejects(startAs('service_role', signed('ocr_start', other, 'start', payload(id))), { code: 'PT404' });
       await assert.rejects(startAs('service_role', signed('confirm', actor, 'start', payload(id))), { code: 'PT403' });
       await assert.rejects(start(id, 'bad-proof', { image_proof: { ...proof, etag: '"different"' } }), { code: 'PT409' });
-      assert.equal(await scalar('select count(*)::int as value from kan10_private.ocr_jobs'), 0);
+      assert.equal(await scalar('select count(*)::int as value from kan10_private.ocr_jobs'), mode === 'upgrade' ? 1 : 0);
     });
 
     await t.test('enqueue replay and request conflicts; terminal manual fallback', async () => {
@@ -416,7 +428,8 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
       assert.equal((await projection(id).then((r) => r.json())).ocr.resultVersion, 2);
 
       // Exercise the opt-in worker through signed enqueue, real SQL and scoped polling.
-      for (const scenario of ['success', 'network', 'unreadable', 'unsupported', 'changed']) {
+      for (const scenario of ['success', 'network', 'http400', 'http401', 'http403',
+        'http429', 'http500', 'grpc7', 'grpc14', 'unreadable', 'unsupported', 'changed']) {
         const id = await draft();
         images.set(id, image);
         await sql('update storage.objects set metadata = $1 where name = $2',
@@ -441,6 +454,10 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
             accessToken: async () => 'mock-token',
             transport: async (url, request) => {
               calls.push({ url, body: JSON.parse(request.body) });
+              if (scenario.startsWith('http')) return new Response('private', { status: Number(scenario.slice(4)) });
+              if (scenario.startsWith('grpc')) {
+                return Response.json({ responses: [{ error: { code: Number(scenario.slice(4)), message: 'private' } }] });
+              }
               if (scenario === 'network') throw new Error('sensitive upstream message');
               if (scenario === 'unreadable') return Response.json({ responses: [{}] });
               return Response.json(visionResponse('Medicine: Synthetic', [scenario === 'unsupported' ? 'fr' : 'en']));
@@ -456,7 +473,9 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
           assert.equal(calls[1].body.requests[0].image.content, Buffer.from(image.bytes).toString('base64'));
         }
         assert.equal((await projection(id, { token: 'other' })).status, 404);
-        if (scenario === 'network') {
+        const transient = ['network', 'http429', 'http500', 'grpc14'].includes(scenario);
+        if (transient) {
+          assert.equal((await projection(id).then((r) => r.json())).ocr.canRetry, false);
           assert.equal(state, 'queued');
           for (let attempt = 2; attempt <= 3; attempt++) {
             await sql('update kan10_private.ocr_jobs set next_attempt_at = clock_timestamp() where id = $1', [ticket.jobId]);
@@ -469,9 +488,22 @@ for (const mode of port ? [process.env.KAN10_TEST_UPGRADE === '1' ? 'upgrade' : 
           assert.equal(ocr.result.rows[0].name.value, 'Synthetic');
         } else {
           assert.equal(ocr.status, 'manual_entry_required');
-          assert.equal(ocr.error.code, { network: 'PROVIDER_ERROR', unreadable: 'UNREADABLE_IMAGE',
-            unsupported: 'UNSUPPORTED_LANGUAGE', changed: 'IMAGE_CHANGED' }[scenario]);
-          assert.equal(ocr.canRetry, scenario === 'network');
+          const storedCode = transient ? 'PROVIDER_ERROR' : { unreadable: 'UNREADABLE_IMAGE',
+            unsupported: 'UNSUPPORTED_LANGUAGE', changed: 'IMAGE_CHANGED' }[scenario] ?? 'PROVIDER_REJECTED';
+          assert.equal(await scalar('select error_code as value from kan10_private.ocr_jobs where id = $1',
+            [ticket.jobId]), storedCode);
+          assert.equal(ocr.error.code, storedCode === 'PROVIDER_REJECTED' ? 'PROVIDER_ERROR' : storedCode);
+          assert.equal(ocr.canRetry, transient);
+          const replay = await send(id, '/ocr', { ...opts, requestKey: 'vision-' + scenario });
+          assert.equal(replay.status, 202);
+          assert.equal((await replay.json()).jobId, ticket.jobId);
+          if (!transient) {
+            assert.equal(state, 'manual_entry_required');
+            assert.equal((await send(id, '/ocr', { ...opts, requestKey: 'fresh-' + scenario })).status, 409);
+            const retry = await send(id, '/ocr', { ...opts, body: { action: 'retry', version: 1 },
+              requestKey: 'retry-' + scenario });
+            assert.equal(retry.status, 409);
+          }
         }
       }
 
