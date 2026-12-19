@@ -89,3 +89,13 @@ test('expired lease, changed metadata and storage errors never reach Google', as
     assert.ok(!calls.some(([op]) => op === 'token'));
   }
 });
+
+test('terminal Vision HTTP failures are distinct from transient failures', async () => {
+  for (const [status, storedCode] of [[400, 'PROVIDER_REJECTED'], [401, 'PROVIDER_REJECTED'],
+    [403, 'PROVIDER_REJECTED'], [429, 'PROVIDER_ERROR'], [500, 'PROVIDER_ERROR']]) {
+    const { db, options, calls } = setup();
+    options.vision.transport = async () => new Response('private provider diagnostic', { status });
+    assert.equal(await runOcrOnce(db, options), storedCode);
+    assert.deepEqual(calls.at(-1)[1], ['job', 'fence', storedCode]);
+  }
+});

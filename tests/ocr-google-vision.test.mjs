@@ -126,10 +126,12 @@ test('unsupported, empty, malformed, and unrelated OCR output are safe', async (
 
 test('HTTP and per-image errors are sanitized and classified', async () => {
   for (const [status, code, retry] of [[400, 'PROVIDER_ERROR', false], [401, 'PROVIDER_ERROR', false],
-    [408, 'TIMEOUT', true], [429, 'PROVIDER_ERROR', true], [504, 'TIMEOUT', true], [503, 'PROVIDER_ERROR', true]]) {
+    [403, 'PROVIDER_ERROR', false], [408, 'TIMEOUT', true], [429, 'PROVIDER_ERROR', true],
+    [500, 'PROVIDER_ERROR', true], [503, 'PROVIDER_ERROR', true], [504, 'TIMEOUT', true]]) {
     assert.deepEqual(await extractOcr(mockProvider({ secretDiagnostic: 'provider raw body' }, status), image), manual(code, retry));
   }
-  for (const [grpcCode, code, retry] of [[4, 'TIMEOUT', true], [8, 'PROVIDER_ERROR', true], [7, 'PROVIDER_ERROR', false]]) {
+  for (const [grpcCode, code, retry] of [[4, 'TIMEOUT', true], [8, 'PROVIDER_ERROR', true],
+    [14, 'PROVIDER_ERROR', true], [7, 'PROVIDER_ERROR', false]]) {
     const body = { responses: [{ ...visionResponse(cases[0][1]).responses[0], error: { code: grpcCode, message: 'raw' } }] };
     assert.deepEqual(await extractOcr(mockProvider(body), image), manual(code, retry));
   }
