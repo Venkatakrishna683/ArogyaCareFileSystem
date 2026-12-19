@@ -1,8 +1,3 @@
-// M1-04 - F05 Draft Status Card
-// AC5 - Draft status card - Queued / Uploading / Scanning / Review / Failed / Saved
-// AC7 - Failed ayithe Retry button - ade requestId tho retry
-// ✅ Hardcode ledu - Anni strings AppStrings nunchi - p.t(key)
-
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -11,8 +6,9 @@ import 'package:provider/provider.dart';
 
 import '../../auth/providers/auth_provider.dart';
 import '../models/prescription_draft.dart';
+import '../providers/prescription_provider.dart';
 
-class DraftStatusCard extends StatelessWidget {
+class DraftStatusCard extends StatefulWidget {
   final PrescriptionDraft draft;
   final VoidCallback? onRetry;
   final VoidCallback? onTap;
@@ -27,12 +23,41 @@ class DraftStatusCard extends StatelessWidget {
   });
 
   @override
+  State<DraftStatusCard> createState() => _DraftStatusCardState();
+}
+
+class _DraftStatusCardState extends State<DraftStatusCard> {
+  Future<Uint8List?>? _webBytesFuture;
+
+  PrescriptionDraft get draft => widget.draft;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      _webBytesFuture = context
+          .read<PrescriptionProvider>()
+          .loadWebImageBytes(draft.requestId);
+    }
+  }
+
+  @override
+  void didUpdateWidget(DraftStatusCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (kIsWeb && oldWidget.draft.requestId != draft.requestId) {
+      _webBytesFuture = context
+          .read<PrescriptionProvider>()
+          .loadWebImageBytes(draft.requestId);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final AuthProvider p = context.watch<AuthProvider>();
     return Card(
       child: InkWell(
-        onTap: onTap,
+        onTap: widget.onTap,
         borderRadius: BorderRadius.circular(12),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -98,12 +123,12 @@ class DraftStatusCard extends StatelessWidget {
                       Row(
                         children: [
                           FilledButton.tonal(
-                            onPressed: onRetry,
+                            onPressed: widget.onRetry,
                             child: Text(p.t('retry')),
                           ),
                           const SizedBox(width: 8),
                           TextButton(
-                            onPressed: onDelete,
+                            onPressed: widget.onDelete,
                             child: Text(p.t('delete')),
                           ),
                         ],
@@ -119,30 +144,35 @@ class DraftStatusCard extends StatelessWidget {
     );
   }
 
-  // ✅ FIX - Web lo Image.file() work avvadu - Red Screen vasthundhi
-  // Web lo blob URL ni Image.network() tho ne chupinchali
+  Widget _placeholder(ColorScheme scheme) {
+    return Container(
+      width: 64,
+      height: 64,
+      color: scheme.surfaceContainerHighest,
+      child: const Icon(Icons.receipt_long_outlined),
+    );
+  }
+
   Widget _buildImage(ColorScheme scheme) {
-    // Path lekapothe placeholder
     if (draft.localPath.isEmpty) {
-      return Container(
-        width: 64,
-        height: 64,
-        color: scheme.surfaceContainerHighest,
-        child: const Icon(Icons.receipt_long_outlined),
-      );
+      return _placeholder(scheme);
     }
     if (kIsWeb) {
-      return Image.network(
-        draft.localPath,
-        width: 64,
-        height: 64,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stack) => Container(
-          width: 64,
-          height: 64,
-          color: scheme.surfaceContainerHighest,
-          child: const Icon(Icons.receipt_long_outlined),
-        ),
+      return FutureBuilder<Uint8List?>(
+        future: _webBytesFuture,
+        builder: (context, snapshot) {
+          final Uint8List? bytes = snapshot.data;
+          if (bytes == null || bytes.isEmpty) {
+            return _placeholder(scheme);
+          }
+          return Image.memory(
+            bytes,
+            width: 64,
+            height: 64,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stack) => _placeholder(scheme),
+          );
+        },
       );
     }
     return Image.file(
@@ -150,12 +180,7 @@ class DraftStatusCard extends StatelessWidget {
       width: 64,
       height: 64,
       fit: BoxFit.cover,
-      errorBuilder: (context, error, stack) => Container(
-        width: 64,
-        height: 64,
-        color: scheme.surfaceContainerHighest,
-        child: const Icon(Icons.receipt_long_outlined),
-      ),
+      errorBuilder: (context, error, stack) => _placeholder(scheme),
     );
   }
 
@@ -220,7 +245,6 @@ class DraftStatusCard extends StatelessWidget {
         return p.t('draft_not_found');
       case 'notSignedIn':
         return p.t('not_signed_in');
-      // ✅ FIX - Ivi lekapothe anni something_went_wrong avuthundhi
       case 'draftCreateFailed':
         return p.t('draft_create_failed');
       case 'uploadFailed':
@@ -229,6 +253,12 @@ class DraftStatusCard extends StatelessWidget {
         return p.t('review_failed');
       case 'confirmFailed':
         return p.t('confirm_failed');
+      case 'storageFull':
+        return p.t('storage_full');
+      case 'imageNotFound':
+        return p.t('image_required');
+      case 'profileNotLoaded':
+        return p.t('not_signed_in');
       case 'draftConflict':
         return p.t('something_went_wrong');
       default:

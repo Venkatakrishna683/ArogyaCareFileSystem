@@ -1,7 +1,3 @@
-// M1-04 - F04 - Crop / Rotate Adapter
-// AC1 - Select chesina photo ni crop chesi confirm cheste
-// saved preview lo crop reflect avvali
-
 import 'package:flutter/material.dart';
 import 'package:image_cropper/image_cropper.dart';
 
@@ -46,8 +42,6 @@ class PrescriptionCropService {
           ),
         ],
       );
-
-      // User crop cancel cheste null - error kaadhu - original photo ne undali
       if (cropped == null) return null;
       return cropped.path;
     } catch (_) {

@@ -1,9 +1,3 @@
-// M1-04 - F06 Review / Confirm Screen
-// Backend M1-03 Rule: Confirm ki mundhu Review compulsory - lekapothe 409
-// Flow: POST /v1/drafts/{id}/review {version} -> POST /v1/drafts/{id}/confirm {version + Idempotency-Key}
-// ✅ Hardcode ledu - Anni strings AppStrings nunchi - p.t(key)
-// Synthetic data only - real personal documents tho test cheyyakudadhu
-
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -26,28 +20,70 @@ class ReviewScreen extends StatefulWidget {
 class _ReviewScreenState extends State<ReviewScreen> {
   bool _isBusy = false;
   String? _errorKey;
+  Future<Uint8List?>? _webBytesFuture;
 
   PrescriptionDraft get _draft => widget.draft;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      _webBytesFuture = context
+          .read<PrescriptionProvider>()
+          .loadWebImageBytes(_draft.requestId);
+    }
+  }
+
+  Widget _placeholder(BuildContext context) {
+    return Container(
+      height: 320,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: const Icon(
+        Icons.receipt_long_outlined,
+        size: 64,
+      ),
+    );
+  }
+
+  Widget _buildImage(BuildContext context, PrescriptionDraft current) {
+    if (kIsWeb) {
+      return FutureBuilder<Uint8List?>(
+        future: _webBytesFuture,
+        builder: (context, snapshot) {
+          final Uint8List? bytes = snapshot.data;
+          if (bytes == null || bytes.isEmpty) {
+            return _placeholder(context);
+          }
+          return Image.memory(
+            bytes,
+            height: 320,
+            fit: BoxFit.contain,
+            errorBuilder: (context, error, stack) => _placeholder(context),
+          );
+        },
+      );
+    }
+    return Image.file(
+      File(current.localPath),
+      height: 320,
+      fit: BoxFit.contain,
+      errorBuilder: (context, error, stack) => _placeholder(context),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final AuthProvider p = context.watch<AuthProvider>();
     final PrescriptionProvider provider =
         context.watch<PrescriptionProvider>();
-
-    // ✅ FIX - id kadu - requestId - Model lo ade undhi
     final PrescriptionDraft current = provider.drafts.firstWhere(
       (d) => d.requestId == _draft.requestId,
       orElse: () => _draft,
     );
-
-    // ✅ FIX - Review comment: saved (confirmed) draft ni malli review cheyyakudadhu
-    // Backend 409 isthundhi, provider failed ga marchi terminal state corrupt chesthundhi
     final bool canReview =
         current.status == DraftStatus.reviewRequired ||
-        current.status == DraftStatus.scanning;
+            current.status == DraftStatus.scanning;
     final bool canConfirm = current.status == DraftStatus.reviewRequired;
-
     return Scaffold(
       appBar: AppBar(
         title: Text(p.t('review_prescription')),
@@ -59,40 +95,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              // ✅ FIX - Web lo Image.file() work avvadu - Red Screen vasthundhi
-              // Web lo blob URL ni Image.network() tho ne chupinchali
-              // Mobile lo matrame Image.file()
-              child: kIsWeb
-                  ? Image.network(
-                      current.localPath,
-                      height: 320,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stack) => Container(
-                        height: 320,
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest,
-                        child: const Icon(
-                          Icons.receipt_long_outlined,
-                          size: 64,
-                        ),
-                      ),
-                    )
-                  : Image.file(
-                      File(current.localPath),
-                      height: 320,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stack) => Container(
-                        height: 320,
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest,
-                        child: const Icon(
-                          Icons.receipt_long_outlined,
-                          size: 64,
-                        ),
-                      ),
-                    ),
+              child: _buildImage(context, current),
             ),
             const SizedBox(height: 16),
             Text(
@@ -172,7 +175,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
     PrescriptionProvider provider,
     PrescriptionDraft draft,
   ) async {
-    // ✅ FIX - Safety guard: saved draft ni review cheyyakudadhu
     if (draft.status == DraftStatus.saved) return;
     setState(() {
       _isBusy = true;
@@ -182,7 +184,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
     if (!mounted) return;
     setState(() => _isBusy = false);
     if (!ok) {
-      setState(() => _errorKey = provider.lastErrorKey ?? 'something_went_wrong');
+      setState(
+          () => _errorKey = provider.lastErrorKey ?? 'something_went_wrong');
     }
   }
 
@@ -210,7 +213,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
       );
       Navigator.of(context).pop();
     } else {
-      setState(() => _errorKey = provider.lastErrorKey ?? 'something_went_wrong');
+      setState(
+          () => _errorKey = provider.lastErrorKey ?? 'something_went_wrong');
     }
   }
 }
