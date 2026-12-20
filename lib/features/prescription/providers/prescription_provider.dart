@@ -18,6 +18,8 @@ class PrescriptionProvider extends ChangeNotifier {
   final DraftStorageService _storage = DraftStorageService();
   final DraftApiService _api = DraftApiService();
   final Uuid _uuid = const Uuid();
+  final Set<String> _inFlightRequestIds = <String>{};
+  final Set<String> _retryInFlightRequestIds = <String>{};
 
   List<PrescriptionDraft> drafts = [];
   bool isLoading = false;
@@ -38,6 +40,16 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   void clearError() => _setError(null);
+
+  bool _beginOperation(String requestId) {
+    if (_inFlightRequestIds.contains(requestId)) return false;
+    _inFlightRequestIds.add(requestId);
+    return true;
+  }
+
+  void _endOperation(String requestId) {
+    _inFlightRequestIds.remove(requestId);
+  }
 
   String? _mimeForPath(String path) {
     final String lower = path.toLowerCase();
@@ -104,14 +116,24 @@ class PrescriptionProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  void clearForSignOut() {
+  Future<void> clearForSignOut() async {
+    final List<PrescriptionDraft> currentDrafts =
+        List<PrescriptionDraft>.from(drafts);
     drafts = [];
     pendingImagePath = null;
     pendingFileSize = 0;
     pendingBytes = null;
     pendingMimeType = null;
     lastErrorKey = null;
+    isLoading = false;
+    _inFlightRequestIds.clear();
+    _retryInFlightRequestIds.clear();
     notifyListeners();
+    if (kIsWeb) {
+      for (final PrescriptionDraft draft in currentDrafts) {
+        await _deleteWebBytes(draft.requestId);
+      }
+    }
   }
 
   Future<String?> pickAndCrop({
@@ -256,17 +278,23 @@ class PrescriptionProvider extends ChangeNotifier {
     return null;
   }
 
+  bool _isSavedServerStatus(String? serverStatus) {
+    return serverStatus == 'active' ||
+        serverStatus == 'confirmed' ||
+        serverStatus == 'saved';
+  }
+
   bool _imageAlreadyOnServer(String? serverStatus) {
     return serverStatus == 'scanning' ||
         serverStatus == 'reading' ||
         serverStatus == 'review_required' ||
         serverStatus == 'reviewRequired' ||
-        serverStatus == 'confirmed' ||
-        serverStatus == 'saved';
+        _isSavedServerStatus(serverStatus);
   }
 
   DraftStatus _mapServerStatus(String? serverStatus, DraftStatus fallback) {
     switch (serverStatus) {
+      case 'active':
       case 'confirmed':
       case 'saved':
         return DraftStatus.saved;
@@ -288,6 +316,15 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   Future<bool> syncDraft(PrescriptionDraft draft) async {
+    if (!_beginOperation(draft.requestId)) return false;
+    try {
+      return await _syncDraft(draft);
+    } finally {
+      _endOperation(draft.requestId);
+    }
+  }
+
+  Future<bool> _syncDraft(PrescriptionDraft draft) async {
     clearError();
     if (draft.status == DraftStatus.saved) return true;
     if (draft.userId.isEmpty || draft.patientId.isEmpty) {
@@ -407,6 +444,15 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   Future<bool> reviewDraft(PrescriptionDraft draft) async {
+    if (!_beginOperation(draft.requestId)) return false;
+    try {
+      return await _reviewDraft(draft);
+    } finally {
+      _endOperation(draft.requestId);
+    }
+  }
+
+  Future<bool> _reviewDraft(PrescriptionDraft draft) async {
     clearError();
     if (draft.status == DraftStatus.saved) return true;
     final String? draftId = draft.draftId;
@@ -444,6 +490,15 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   Future<bool> confirmDraft(PrescriptionDraft draft) async {
+    if (!_beginOperation(draft.requestId)) return false;
+    try {
+      return await _confirmDraft(draft);
+    } finally {
+      _endOperation(draft.requestId);
+    }
+  }
+
+  Future<bool> _confirmDraft(PrescriptionDraft draft) async {
     clearError();
     if (draft.status == DraftStatus.saved) return true;
     final String? draftId = draft.draftId;
@@ -457,16 +512,13 @@ class PrescriptionProvider extends ChangeNotifier {
       if (version == null) {
         throw const DraftApiException('draftFetchFailed');
       }
-      final Map<String, dynamic> confirmed = await _api.confirmDraft(
+      await _api.confirmDraft(
         draftId: draftId,
         version: version,
         requestId: draft.requestId,
       );
-      final String? status = _extractStatus(confirmed);
       final PrescriptionDraft updated = draft.copyWith(
-        status: status == 'confirmed' || status == 'saved'
-            ? DraftStatus.saved
-            : DraftStatus.reviewRequired,
+        status: DraftStatus.saved,
         updatedAt: DateTime.now(),
         clearError: true,
       );
@@ -488,6 +540,15 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   Future<bool> reviewAndConfirm(PrescriptionDraft draft) async {
+    if (!_beginOperation(draft.requestId)) return false;
+    try {
+      return await _reviewAndConfirm(draft);
+    } finally {
+      _endOperation(draft.requestId);
+    }
+  }
+
+  Future<bool> _reviewAndConfirm(PrescriptionDraft draft) async {
     clearError();
     if (draft.status == DraftStatus.saved) return true;
     final String? draftId = draft.draftId;
@@ -503,17 +564,16 @@ class PrescriptionProvider extends ChangeNotifier {
       }
       await _api.reviewDraft(draftId: draftId, version: version);
       final int? reviewedVersion = await fetchVersion(draft);
-      final int confirmVersion = reviewedVersion ?? version;
-      final Map<String, dynamic> confirmed = await _api.confirmDraft(
+      if (reviewedVersion == null) {
+        throw const DraftApiException('draftFetchFailed');
+      }
+      await _api.confirmDraft(
         draftId: draftId,
-        version: confirmVersion,
+        version: reviewedVersion,
         requestId: draft.requestId,
       );
-      final String? status = _extractStatus(confirmed);
       final PrescriptionDraft updated = draft.copyWith(
-        status: status == 'confirmed' || status == 'saved'
-            ? DraftStatus.saved
-            : DraftStatus.reviewRequired,
+        status: DraftStatus.saved,
         updatedAt: DateTime.now(),
         clearError: true,
       );
@@ -535,34 +595,40 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   Future<bool> retryDraft(PrescriptionDraft draft) async {
-    if (draft.status == DraftStatus.saved) return true;
-    if (draft.userId.isEmpty || draft.patientId.isEmpty) {
-      _setError('profileNotLoaded');
-      return false;
+    if (_retryInFlightRequestIds.contains(draft.requestId)) return false;
+    _retryInFlightRequestIds.add(draft.requestId);
+    try {
+      if (draft.status == DraftStatus.saved) return true;
+      if (draft.userId.isEmpty || draft.patientId.isEmpty) {
+        _setError('profileNotLoaded');
+        return false;
+      }
+      final PrescriptionDraft toRetry = draft.copyWith(
+        retryCount: draft.retryCount + 1,
+        status: draft.draftId == null
+            ? DraftStatus.queued
+            : draft.status == DraftStatus.failed
+                ? DraftStatus.uploading
+                : draft.status,
+        updatedAt: DateTime.now(),
+        clearError: true,
+      );
+      await _storage.saveDraft(toRetry);
+      drafts = _replace(toRetry);
+      notifyListeners();
+      if (draft.draftId != null && draft.errorKey == 'reviewFailed') {
+        return await reviewDraft(toRetry);
+      }
+      if (draft.draftId != null && draft.errorKey == 'confirmFailed') {
+        return await confirmDraft(toRetry);
+      }
+      if (draft.draftId != null && draft.errorKey == 'reviewRequiredFirst') {
+        return await reviewAndConfirm(toRetry);
+      }
+      return await syncDraft(toRetry);
+    } finally {
+      _retryInFlightRequestIds.remove(draft.requestId);
     }
-    final PrescriptionDraft toRetry = draft.copyWith(
-      retryCount: draft.retryCount + 1,
-      status: draft.draftId == null
-          ? DraftStatus.queued
-          : draft.status == DraftStatus.failed
-              ? DraftStatus.uploading
-              : draft.status,
-      updatedAt: DateTime.now(),
-      clearError: true,
-    );
-    await _storage.saveDraft(toRetry);
-    drafts = _replace(toRetry);
-    notifyListeners();
-    if (draft.draftId != null && draft.errorKey == 'reviewFailed') {
-      return reviewDraft(toRetry);
-    }
-    if (draft.draftId != null && draft.errorKey == 'confirmFailed') {
-      return confirmDraft(toRetry);
-    }
-    if (draft.draftId != null && draft.errorKey == 'reviewRequiredFirst') {
-      return reviewAndConfirm(toRetry);
-    }
-    return syncDraft(toRetry);
   }
 
   Future<void> deleteDraft(PrescriptionDraft draft) async {
@@ -581,11 +647,22 @@ class PrescriptionProvider extends ChangeNotifier {
         .toList();
   }
 
+  bool _isStaleFailure(PrescriptionDraft draft) {
+    for (final PrescriptionDraft current in drafts) {
+      if (current.requestId != draft.requestId) continue;
+      return current.status == DraftStatus.saved ||
+          current.status == DraftStatus.scanning ||
+          current.status == DraftStatus.reviewRequired;
+    }
+    return false;
+  }
+
   Future<void> _markFailed(
     PrescriptionDraft draft,
     String errorKey,
   ) async {
     if (draft.status == DraftStatus.saved) return;
+    if (_isStaleFailure(draft)) return;
     final PrescriptionDraft failed = draft.copyWith(
       status: DraftStatus.failed,
       updatedAt: DateTime.now(),
@@ -601,6 +678,7 @@ class PrescriptionProvider extends ChangeNotifier {
     String errorKey,
   ) async {
     if (draft.status == DraftStatus.saved) return;
+    if (_isStaleFailure(draft) && draft.status == DraftStatus.failed) return;
     final PrescriptionDraft kept = draft.copyWith(
       status: draft.status == DraftStatus.failed
           ? DraftStatus.reviewRequired

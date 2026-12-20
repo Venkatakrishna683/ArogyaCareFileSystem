@@ -21,31 +21,26 @@ void main() async {
       debugPrint('Supabase init failed: $e');
     }
   } else {
-    debugPrint('Supabase not configured - Missing SUPABASE_URL / SUPABASE_ANON_KEY');
+    debugPrint('Supabase not configured');
   }
-  final auth = AuthProvider();
+  final AuthProvider auth = AuthProvider();
+  final PrescriptionProvider prescription = PrescriptionProvider();
+  auth.onClearPrescriptionState = prescription.clearForSignOut;
   await auth.restoreSession();
   await auth.restoreOtpState();
-
-  // ✅ FIX - Start route ni profile + approval batti decide cheyyi - isLoggedIn chalu kadu
   String startRoute = '/language';
   final prefs = await SharedPreferences.getInstance();
-  final hasVerifiedPhone = (prefs.getString('saved_phone') ?? '').isNotEmpty;
-
+  final bool hasVerifiedPhone =
+      (prefs.getString('saved_phone') ?? '').isNotEmpty;
   if (auth.profile != null) {
-    final role = auth.profile!.requestedRole.toLowerCase().trim();
-    final approved = auth.profile!.isApproved;
-    // ✅ 1. Patient -> Home - Role emaina Approved ayithe Home
+    final String role = auth.profile!.requestedRole.toLowerCase().trim();
+    final bool approved = auth.profile!.isApproved;
     if (role == 'patient' || approved) {
       startRoute = '/home';
     } else {
-      // ✅ 2. Doctor / Pharmacy Unapproved -> Direct /pending - Home ki vaddu - Flicker vaddu
       startRoute = '/pending';
     }
   } else if (hasVerifiedPhone || auth.phone != null) {
-    // ✅ 3. OTP ayipoyindhi kani profile / role ledu -> /role - Malli /otp ki vaddu
-    // OTP inka verify avvaledu ante pending_phone matrame untundhi - saved_phone undadhu
-    // App restart lo saved_phone unte verified anamata - Role ki pampinchu
     if (hasVerifiedPhone) {
       startRoute = '/role';
     } else {
@@ -54,14 +49,26 @@ void main() async {
   } else {
     startRoute = '/language';
   }
-
-  runApp(ArogyaCareFileSystemApp(auth: auth, startRoute: startRoute));
+  runApp(
+    ArogyaCareFileSystemApp(
+      auth: auth,
+      prescription: prescription,
+      startRoute: startRoute,
+    ),
+  );
 }
 
 class ArogyaCareFileSystemApp extends StatelessWidget {
   final AuthProvider auth;
+  final PrescriptionProvider prescription;
   final String startRoute;
-  const ArogyaCareFileSystemApp({super.key, required this.auth, required this.startRoute});
+
+  const ArogyaCareFileSystemApp({
+    super.key,
+    required this.auth,
+    required this.prescription,
+    required this.startRoute,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -69,7 +76,7 @@ class ArogyaCareFileSystemApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider.value(value: auth),
         ChangeNotifierProvider(create: (_) => UploadProvider()),
-        ChangeNotifierProvider(create: (_) => PrescriptionProvider()),
+        ChangeNotifierProvider.value(value: prescription),
       ],
       child: MaterialApp.router(
         title: 'ArogyaFile',
