@@ -1,6 +1,5 @@
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/profile_model.dart';
@@ -79,12 +78,21 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
+  bool _isNetworkError(Object error) {
+    final message = error.toString().toLowerCase();
+    return message.contains('socketexception') ||
+        message.contains('clientexception') ||
+        message.contains('failed host lookup') ||
+        message.contains('network is unreachable') ||
+        message.contains('networkerror') ||
+        message.contains('failed to fetch') ||
+        message.contains('xmlhttprequest error') ||
+        message.contains('connection failed') ||
+        message.contains('connection refused');
+  }
+
   String _cleanBackendError(Object e) {
-    if (e is SocketException ||
-        e.toString().contains('SocketException') ||
-        e.toString().contains('Failed host lookup') ||
-        e.toString().contains('Network is unreachable') ||
-        e.toString().contains('Connection failed')) {
+    if (_isNetworkError(e)) {
       return t('offline');
     }
     final raw = e.toString().replaceAll('Exception: ', '').trim();
@@ -146,10 +154,7 @@ class AuthProvider extends ChangeNotifier {
       if (profile == null) throw Exception('INVALID_PROFILE_RESPONSE');
       phone = profile!.phone;
     } catch (e) {
-      if (e is SocketException ||
-          e.toString().contains('SocketException') ||
-          e.toString().contains('Failed host lookup') ||
-          e.toString().contains('Network is unreachable')) {
+      if (_isNetworkError(e)) {
         debugPrint('Restore offline - keeping cached session');
         phone = savedPhone;
         notifyListeners();

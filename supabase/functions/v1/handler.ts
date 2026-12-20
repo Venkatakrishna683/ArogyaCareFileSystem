@@ -1,3 +1,4 @@
+import { sha256Hex } from "../_shared/sha256.ts";
 const bucket = "prescription-images-v1";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,6 +18,13 @@ class RequestError extends Error {
     this.status = status;
   }
 }
+
+function checkOcrResponse(result: Response) {
+  if (result.status === 404) throw new RequestError(404, "Draft not found");
+  if (result.status === 409) throw new RequestError(409, "Draft, image or OCR request conflicts with current state");
+  if (!result.ok) throw new RequestError(502, "OCR service unavailable");
+}
+
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -155,7 +163,7 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
         ? "/v1/" + runtimePath.slice(runtimePrefix.length)
         : runtimePath;
       const create = /^\/v1\/patients\/([^/]+)\/drafts$/.exec(path);
-      const draft = /^\/v1\/drafts\/([^/]+)(\/(?:confirm|image|review))?$/.exec(path);
+      const draft = /^\/v1\/drafts\/([^/]+)(\/(?:confirm|image|review|ocr))?$/.exec(path);
       if (!create && !draft) throw new RequestError(404, "Route not found");
       const method = draft?.[2] === "/image" ? "PUT" : create || draft?.[2] ? "POST" : "GET";
       const editable = Boolean(draft && !draft[2]);
@@ -214,7 +222,7 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
       if (requestKey !== null && !/^[A-Za-z0-9._:-]{1,128}$/.test(requestKey)) {
         throw new RequestError(400, "Invalid Idempotency-Key");
       }
-      const write = async (operation: string, payload: unknown) => {
+      const write = async (operation: string, payload: unknown, rpc = "kan7_write") => {
         const hexKey = config.writerKey;
         if (!hexKey || !/^[0-9a-f]{64}$/.test(hexKey)) {
           throw new RequestError(503, "Write authorization unavailable");
@@ -227,7 +235,7 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
           aud: "kan7-write-v1", actor, issued_at: Math.floor(Date.now() / 1000), operation, key: requestKey, payload,
         });
         const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
-        const result = await http(rest + "/rpc/kan7_write", {
+        const result = await http(rest + "/rpc/" + rpc, {
           method: "POST",
           headers: serverHeaders,
           body: JSON.stringify({
@@ -257,7 +265,15 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
         }
         return saved;
       };
-      if (request.method === "GET") return json({ ...await actorDraft(), image_bucket: bucket });
+      if (request.method === "GET") {
+        const saved = await actorDraft();
+        if (new URL(request.url).searchParams.get("include") !== "ocr") {
+          return json({ ...saved, image_bucket: bucket });
+        }
+        const result = await write("ocr_read", { draft_id: id }, "kan10_read_ocr");
+        checkOcrResponse(result);
+        return json({ ...await result.json(), image_bucket: bucket });
+      }
       const storagePath = "/storage/v1/object/";
       const objectPath = bucket + "/" + actor + "/" + id;
       const download = () => http(base + storagePath + "authenticated/" + objectPath, {
@@ -298,6 +314,32 @@ export function createHandler(config: Config, http: typeof fetch = fetch, decode
 
       const body = await jsonBody(request);
       const version = draftVersion(body);
+      if (draft?.[2] === "/ocr") {
+        const action = body.action;
+        if ((action !== "start" && action !== "retry") || Object.keys(body).length !== 2) {
+          throw new RequestError(400, "Send the draft version and OCR action");
+        }
+        if (requestKey === null) throw new RequestError(400, "Idempotency-Key is required for OCR");
+        await actorDraft();
+        if (!decode) throw new RequestError(503, "Image validation unavailable");
+        const image = await download();
+        if ([400, 403, 404].includes(image.status)) {
+          throw new RequestError(409, "Upload a valid image before starting OCR");
+        }
+        if (!image.ok) throw new RequestError(502, "Image retrieval failed");
+        const etag = image.headers.get("ETag");
+        if (image.status !== 200 || !etag || !/^"[^"]{1,126}"$/.test(etag)) {
+          throw new RequestError(409, "Upload a valid image before starting OCR");
+        }
+        const media = await validateImage(image, decode);
+        const result = await write("ocr_start", {
+          draft_id: id, version, action, image_proof: {
+            etag, size: media.bytes.length, mime: media.mime, sha256: await sha256Hex(media.bytes),
+          },
+        }, "kan10_start_ocr");
+        checkOcrResponse(result);
+        return json({ jobId: await result.json() }, 202);
+      }
       const reviewing = draft?.[2] === "/review";
       const editing = request.method === "PATCH";
       if (!editing && Object.keys(body).some((field) => field !== "version")) {
