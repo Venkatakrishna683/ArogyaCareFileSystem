@@ -1,11 +1,3 @@
-// M1-04 - F04 Capture Screen
-// AC1 - Camera / Gallery -> Crop -> Preview -> Confirm
-// AC2 - Deny ayithe app aagakudadhu - error chupinchi malli try cheyyali
-// AC3 - Confirm ayithe matrame private copy + local draft + sync start
-// NOTE: userId / patientId - Home / Router nunchi vasthayi - AuthProvider nunchi
-// Synthetic data only - real personal documents tho test cheyyakudadhu
-// ✅ M1-04 - Hardcode ledu - Anni strings AppStrings nunchi - p.t(key)
-
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -31,6 +23,10 @@ class CaptureScreen extends StatelessWidget {
         context.watch<PrescriptionProvider>();
     final AuthProvider p = context.watch<AuthProvider>();
     final String? pendingPath = provider.pendingImagePath;
+    final Uint8List? pendingBytes = provider.pendingBytes;
+    final bool hasPending = kIsWeb
+        ? pendingBytes != null && pendingBytes.isNotEmpty
+        : pendingPath != null && pendingPath.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -41,7 +37,6 @@ class CaptureScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Preview Area
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
@@ -49,7 +44,7 @@ class CaptureScreen extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: pendingPath == null
+                child: !hasPending
                     ? Center(
                         child: Text(
                           p.t('capture_hint'),
@@ -57,10 +52,8 @@ class CaptureScreen extends StatelessWidget {
                         ),
                       )
                     : kIsWeb
-                        // ✅ FIX - Web / Chrome lo Image.file() work avvadu
-                        // Blob URL ni Image.network() tho ne chupinchali
-                        ? Image.network(
-                            pendingPath,
+                        ? Image.memory(
+                            pendingBytes!,
                             fit: BoxFit.contain,
                             errorBuilder: (context, error, stackTrace) {
                               return Center(
@@ -69,7 +62,7 @@ class CaptureScreen extends StatelessWidget {
                             },
                           )
                         : Image.file(
-                            File(pendingPath),
+                            File(pendingPath!),
                             fit: BoxFit.contain,
                             errorBuilder: (context, error, stackTrace) {
                               return Center(
@@ -95,7 +88,6 @@ class CaptureScreen extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 12),
-            // AC1 - Camera / Gallery Buttons
             Row(
               children: [
                 Expanded(
@@ -126,9 +118,8 @@ class CaptureScreen extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            // AC3 - Confirm - Private copy + Local draft + Sync
             FilledButton(
-              onPressed: provider.isLoading || pendingPath == null
+              onPressed: provider.isLoading || !hasPending
                   ? null
                   : () => _onConfirm(context, provider, p),
               child: provider.isLoading
@@ -167,10 +158,6 @@ class CaptureScreen extends StatelessWidget {
     if (!context.mounted || draft == null) return;
     final bool ok = await provider.syncDraft(draft);
     if (!context.mounted) return;
-    // ✅ FIX - AC3 / AC5 / AC7
-    // Draft already local queue lo save ayindhi - sync fail ayina kuda
-    // Capture lo undakudadhu - Queue ki vellali - akkada Failed card lo Retry untundhi
-    // Saved ani cheppakudadhu - sync ok ayina kuda - Confirm ayyaka matrame Saved
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -181,8 +168,6 @@ class CaptureScreen extends StatelessWidget {
     Navigator.of(context).pop();
   }
 
-  // ✅ FIX - Picker + Api errorKeys anni ikkada map cheyyali
-  // Lekapothe anni default -> something_went_wrong avuthundhi
   String _errorText(AuthProvider p, String key) {
     switch (key) {
       case 'cameraDenied':

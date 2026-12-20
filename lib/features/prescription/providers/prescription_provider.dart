@@ -542,14 +542,26 @@ class PrescriptionProvider extends ChangeNotifier {
     }
     final PrescriptionDraft toRetry = draft.copyWith(
       retryCount: draft.retryCount + 1,
-      status:
-          draft.draftId == null ? DraftStatus.queued : DraftStatus.uploading,
+      status: draft.draftId == null
+          ? DraftStatus.queued
+          : draft.status == DraftStatus.failed
+              ? DraftStatus.uploading
+              : draft.status,
       updatedAt: DateTime.now(),
       clearError: true,
     );
     await _storage.saveDraft(toRetry);
     drafts = _replace(toRetry);
     notifyListeners();
+    if (draft.draftId != null && draft.errorKey == 'reviewFailed') {
+      return reviewDraft(toRetry);
+    }
+    if (draft.draftId != null && draft.errorKey == 'confirmFailed') {
+      return confirmDraft(toRetry);
+    }
+    if (draft.draftId != null && draft.errorKey == 'reviewRequiredFirst') {
+      return reviewAndConfirm(toRetry);
+    }
     return syncDraft(toRetry);
   }
 
