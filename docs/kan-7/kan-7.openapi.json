@@ -672,6 +672,17 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ocr"
+              ]
+            },
+            "description": "Opt in to the owner-scoped OCR projection. Plain GET retains the M1-03 response."
           }
         ],
         "responses": {
@@ -680,7 +691,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Draft"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Draft"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ocr": {
+                          "$ref": "#/components/schemas/Kan10OcrProjection"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "example": {
                   "id": "00000000-0000-4000-8000-000000000002",
@@ -808,6 +831,9 @@
               }
             }
           },
+          "409": {
+            "description": "Draft or image is busy. Retry the opt-in read."
+          },
           "500": {
             "description": "Unexpected service error",
             "content": {
@@ -849,6 +875,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Signed OCR authorization is unavailable."
           }
         }
       },
@@ -1861,6 +1890,233 @@
           }
         }
       }
+    },
+    "/v1/drafts/{draftId}/ocr": {
+      "post": {
+        "operationId": "startPrescriptionOcr",
+        "summary": "Start or retry OCR for a self-owned draft",
+        "description": "The exact request and validated image proof are signed at Edge. A same-key replay returns the original job ID. Poll the draft with include=ocr.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "action"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "retry"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "version": 1,
+                "action": "start"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted or replayed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "jobId"
+                  ],
+                  "properties": {
+                    "jobId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                },
+                "example": {
+                  "jobId": "b1000000-0000-4000-8000-000000000001"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request or missing idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing user session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Browser origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Draft missing or outside caller scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Draft version, review, image identity, retry eligibility, or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid image bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "OCR authorization or image validation unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2169,6 +2425,449 @@
           "image_content_type",
           "image_size_bytes",
           "medicines"
+        ]
+      },
+      "Kan10OcrProjection": {
+        "type": "object",
+        "required": [
+          "status",
+          "jobId",
+          "generation",
+          "baseDraftVersion",
+          "resultVersion",
+          "result",
+          "canRetry",
+          "error"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "queued",
+              "processing",
+              "draft_ready",
+              "manual_entry_required",
+              "superseded"
+            ]
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseDraftVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resultVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "schemaVersion",
+                  "sourceLanguage",
+                  "rows"
+                ],
+                "properties": {
+                  "schemaVersion": {
+                    "type": "integer",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  "sourceLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "en",
+                      "te",
+                      "hi",
+                      "kn",
+                      "unknown"
+                    ]
+                  },
+                  "rows": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "dose",
+                        "duration_days"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "object",
+                          "required": [
+                            "value",
+                            "reviewFlag",
+                            "provenance"
+                          ],
+                          "properties": {
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "maxLength": 250
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "reviewFlag": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "uncertain",
+                                "missing"
+                              ]
+                            },
+                            "provenance": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "required": [
+                                    "snippet"
+                                  ],
+                                  "properties": {
+                                    "snippet": {
+                                      "type": "string",
+                                      "maxLength": 250
+                                    },
+                                    "box": {
+                                      "type": "object",
+                                      "required": [
+                                        "x",
+                                        "y",
+                                        "width",
+                                        "height"
+                                      ],
+                                      "properties": {
+                                        "x": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "y": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "width": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "height": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "dose": {
+                          "type": "object",
+                          "required": [
+                            "value",
+                            "reviewFlag",
+                            "provenance"
+                          ],
+                          "properties": {
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "maxLength": 250
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "reviewFlag": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "uncertain",
+                                "missing"
+                              ]
+                            },
+                            "provenance": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "required": [
+                                    "snippet"
+                                  ],
+                                  "properties": {
+                                    "snippet": {
+                                      "type": "string",
+                                      "maxLength": 250
+                                    },
+                                    "box": {
+                                      "type": "object",
+                                      "required": [
+                                        "x",
+                                        "y",
+                                        "width",
+                                        "height"
+                                      ],
+                                      "properties": {
+                                        "x": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "y": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "width": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "height": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "duration_days": {
+                          "type": "object",
+                          "required": [
+                            "value",
+                            "reviewFlag",
+                            "provenance"
+                          ],
+                          "properties": {
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 1
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "reviewFlag": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "uncertain",
+                                "missing"
+                              ]
+                            },
+                            "provenance": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "required": [
+                                    "snippet"
+                                  ],
+                                  "properties": {
+                                    "snippet": {
+                                      "type": "string",
+                                      "maxLength": 250
+                                    },
+                                    "box": {
+                                      "type": "object",
+                                      "required": [
+                                        "x",
+                                        "y",
+                                        "width",
+                                        "height"
+                                      ],
+                                      "properties": {
+                                        "x": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "y": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "width": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        },
+                                        "height": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "canRetry": {
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "code"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "TIMEOUT",
+                      "PROVIDER_ERROR",
+                      "UNREADABLE_IMAGE",
+                      "MALFORMED_OUTPUT",
+                      "UNSUPPORTED_LANGUAGE",
+                      "LEASE_EXPIRED",
+                      "JOB_EXPIRED",
+                      "IMAGE_CHANGED"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "examples": [
+          {
+            "status": "not_started",
+            "jobId": null,
+            "generation": null,
+            "baseDraftVersion": null,
+            "resultVersion": null,
+            "result": null,
+            "canRetry": false,
+            "error": null
+          },
+          {
+            "status": "draft_ready",
+            "jobId": "b1000000-0000-4000-8000-000000000001",
+            "generation": 1,
+            "baseDraftVersion": 1,
+            "resultVersion": 1,
+            "result": {
+              "schemaVersion": 1,
+              "sourceLanguage": "en",
+              "rows": [
+                {
+                  "name": {
+                    "value": "Fictional-Zorvex-A",
+                    "reviewFlag": "none",
+                    "provenance": {
+                      "snippet": "Fictional-Zorvex-A"
+                    }
+                  },
+                  "dose": {
+                    "value": null,
+                    "reviewFlag": "missing",
+                    "provenance": null
+                  },
+                  "duration_days": {
+                    "value": null,
+                    "reviewFlag": "missing",
+                    "provenance": null
+                  }
+                }
+              ]
+            },
+            "canRetry": false,
+            "error": null
+          },
+          {
+            "status": "manual_entry_required",
+            "jobId": "b1000000-0000-4000-8000-000000000001",
+            "generation": 1,
+            "baseDraftVersion": 1,
+            "resultVersion": null,
+            "result": null,
+            "canRetry": true,
+            "error": {
+              "code": "TIMEOUT"
+            }
+          }
         ]
       }
     },
