@@ -7,7 +7,7 @@ import 'package:provider/provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../providers/prescription_provider.dart';
 
-class CaptureScreen extends StatelessWidget {
+class CaptureScreen extends StatefulWidget {
   final String userId;
   final String patientId;
 
@@ -16,6 +16,21 @@ class CaptureScreen extends StatelessWidget {
     required this.userId,
     required this.patientId,
   });
+
+  @override
+  State<CaptureScreen> createState() => _CaptureScreenState();
+}
+
+class _CaptureScreenState extends State<CaptureScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<PrescriptionProvider>().loadDrafts(widget.userId);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -152,8 +167,8 @@ class CaptureScreen extends StatelessWidget {
     AuthProvider p,
   ) async {
     final draft = await provider.confirmPending(
-      userId: userId,
-      patientId: patientId,
+      userId: widget.userId,
+      patientId: widget.patientId,
     );
     if (!context.mounted || draft == null) return;
     final bool ok = await provider.syncDraft(draft);
