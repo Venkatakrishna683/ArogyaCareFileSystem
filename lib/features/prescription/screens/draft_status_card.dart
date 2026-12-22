@@ -118,19 +118,30 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
                             ?.copyWith(color: scheme.error),
                       ),
                     ],
-                    if (draft.status == DraftStatus.failed) ...[
+                    if (draft.status == DraftStatus.queued ||
+                        draft.status == DraftStatus.uploading ||
+                        draft.status == DraftStatus.failed) ...[
                       const SizedBox(height: 8),
                       Row(
                         children: [
                           FilledButton.tonal(
-                            onPressed: widget.onRetry,
+                            onPressed: context
+                                    .read<PrescriptionProvider>()
+                                    .isOperationInFlight(
+                                      draft.userId,
+                                      draft.requestId,
+                                    )
+                                ? null
+                                : widget.onRetry,
                             child: Text(p.t('retry')),
                           ),
-                          const SizedBox(width: 8),
-                          TextButton(
-                            onPressed: widget.onDelete,
-                            child: Text(p.t('delete')),
-                          ),
+                          if (draft.status == DraftStatus.failed) ...[
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: widget.onDelete,
+                              child: Text(p.t('delete')),
+                            ),
+                          ],
                         ],
                       ),
                     ],

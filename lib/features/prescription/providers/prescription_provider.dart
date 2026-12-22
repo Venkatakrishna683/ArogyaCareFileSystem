@@ -13,14 +13,30 @@ import '../services/draft_storage_service.dart';
 import '../services/picker_service.dart';
 
 class PrescriptionProvider extends ChangeNotifier {
-  final PrescriptionPickerService _picker = PrescriptionPickerService();
-  final PrescriptionCropService _cropper = PrescriptionCropService();
-  final DraftStorageService _storage = DraftStorageService();
-  final DraftApiService _api = DraftApiService();
-  final Uuid _uuid = const Uuid();
+  PrescriptionProvider({
+    PrescriptionPickerService? picker,
+    PrescriptionCropService? cropper,
+    DraftStorageService? storage,
+    DraftApiService? api,
+    Uuid? uuid,
+    bool? isWeb,
+  })  : _picker = picker ?? PrescriptionPickerService(),
+        _cropper = cropper ?? PrescriptionCropService(),
+        _storage = storage ?? DraftStorageService(),
+        _api = api ?? DraftApiService(),
+        _uuid = uuid ?? const Uuid(),
+        _isWeb = isWeb ?? kIsWeb;
+
+  final PrescriptionPickerService _picker;
+  final PrescriptionCropService _cropper;
+  final DraftStorageService _storage;
+  final DraftApiService _api;
+  final Uuid _uuid;
+  final bool _isWeb;
   final Set<String> _inFlightRequestIds = <String>{};
-  final Set<String> _retryInFlightRequestIds = <String>{};
   int _generation = 0;
+  int _loadGeneration = 0;
+  int _draftsRevision = 0;
   String? _activeUserId;
 
   List<PrescriptionDraft> drafts = [];
@@ -48,14 +64,26 @@ class PrescriptionProvider extends ChangeNotifier {
 
   void clearError() => _setError(null);
 
-  bool _beginOperation(String requestId) {
-    if (_inFlightRequestIds.contains(requestId)) return false;
-    _inFlightRequestIds.add(requestId);
+  String _operationKey(String userId, String requestId) =>
+      '$userId:$requestId';
+
+  bool _beginOperation(String userId, String requestId) {
+    final String key = _operationKey(userId, requestId);
+    if (_inFlightRequestIds.contains(key)) return false;
+    _inFlightRequestIds.add(key);
     return true;
   }
 
-  void _endOperation(String requestId) {
-    _inFlightRequestIds.remove(requestId);
+  void _endOperation(String userId, String requestId) {
+    _inFlightRequestIds.remove(_operationKey(userId, requestId));
+  }
+
+  bool isOperationInFlight(String userId, String requestId) =>
+      _inFlightRequestIds.contains(_operationKey(userId, requestId));
+
+  void _setDrafts(List<PrescriptionDraft> value) {
+    drafts = value;
+    _draftsRevision++;
   }
 
   String? _mimeForPath(String path) {
@@ -96,33 +124,74 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   Future<void> loadDrafts(String userId) async {
-    final int generation = ++_generation;
-    if (_activeUserId != userId) {
+    final String? requestedUserId = userId.isEmpty ? null : userId;
+    final bool accountChanged = _activeUserId != requestedUserId;
+    if (accountChanged) {
+      _generation++;
+      _activeUserId = requestedUserId;
       pendingImagePath = null;
       pendingFileSize = 0;
       pendingBytes = null;
       pendingMimeType = null;
       lastErrorKey = null;
       isLoading = false;
-      _inFlightRequestIds.clear();
-      _retryInFlightRequestIds.clear();
+      _setDrafts([]);
+      notifyListeners();
     }
-    _activeUserId = userId.isEmpty ? null : userId;
+    final int generation = _generation;
+    final int loadGeneration = ++_loadGeneration;
     if (userId.isEmpty) {
-      drafts = [];
+      _setDrafts([]);
       notifyListeners();
       return;
     }
-    final List<PrescriptionDraft> loaded =
-        await _storage.loadDraftsForUser(userId);
-    if (!_isCurrent(generation, userId)) return;
-    drafts = loaded;
+    final int draftsRevision = _draftsRevision;
+    late final List<PrescriptionDraft> loaded;
+    try {
+      loaded = await _storage.loadDraftsForUser(userId);
+    } on StorageException catch (e) {
+      if (_isCurrent(generation, userId) &&
+          loadGeneration == _loadGeneration) {
+        _setError(e.errorKey);
+      }
+      return;
+    } catch (_) {
+      if (_isCurrent(generation, userId) &&
+          loadGeneration == _loadGeneration) {
+        _setError('storageFailed');
+      }
+      return;
+    }
+    if (!_isCurrent(generation, userId) ||
+        loadGeneration != _loadGeneration ||
+        draftsRevision != _draftsRevision) {
+      return;
+    }
+    _setDrafts(loaded);
     notifyListeners();
     await _recoverLostPickerData(generation);
+    if (!_isCurrent(generation, userId) ||
+        loadGeneration != _loadGeneration) {
+      return;
+    }
+    for (final PrescriptionDraft loadedDraft in loaded) {
+      if (!_isCurrent(generation, userId)) return;
+      final int currentIndex = drafts.indexWhere(
+        (PrescriptionDraft draft) =>
+            draft.userId == userId &&
+            draft.requestId == loadedDraft.requestId,
+      );
+      if (currentIndex < 0) continue;
+      final PrescriptionDraft current = drafts[currentIndex];
+      if (current.status == DraftStatus.queued ||
+          current.status == DraftStatus.uploading) {
+        await syncDraft(current);
+      }
+    }
   }
 
   Future<void> _recoverLostPickerData(int generation) async {
-    if (kIsWeb) return;
+    if (_isWeb) return;
     try {
       final XFile? lost = await _picker.retrieveLostData();
       if (!_isCurrent(generation)) return;
@@ -137,7 +206,11 @@ class PrescriptionProvider extends ChangeNotifier {
       if (!_isCurrent(generation)) return;
       pendingImagePath = lost.path;
       notifyListeners();
-    } catch (_) {}
+    } on PickerException catch (e) {
+      if (_isCurrent(generation)) _setError(e.errorKey);
+    } catch (_) {
+      if (_isCurrent(generation)) _setError('pickerFailed');
+    }
   }
 
   Future<void> clearForSignOut() async {
@@ -145,15 +218,14 @@ class PrescriptionProvider extends ChangeNotifier {
     // from the previous account must not publish state into the new session.
     _generation++;
     _activeUserId = null;
-    drafts = [];
+    _setDrafts([]);
     pendingImagePath = null;
     pendingFileSize = 0;
     pendingBytes = null;
     pendingMimeType = null;
     lastErrorKey = null;
     isLoading = false;
-    _inFlightRequestIds.clear();
-    _retryInFlightRequestIds.clear();
+    _loadGeneration++;
     notifyListeners();
     // Keep persisted draft metadata and image bytes so the same account can
     // resume its offline work after signing in again.
@@ -186,7 +258,7 @@ class PrescriptionProvider extends ChangeNotifier {
       if (!_isCurrent(generation)) return null;
       pendingImagePath = cropped ?? picked.path;
       pendingMimeType = _mimeForPath(pendingImagePath!) ?? mime;
-      if (kIsWeb) {
+      if (_isWeb) {
         pendingBytes = await XFile(pendingImagePath!).readAsBytes();
         if (!_isCurrent(generation)) return null;
         pendingFileSize = pendingBytes!.length;
@@ -253,7 +325,7 @@ class PrescriptionProvider extends ChangeNotifier {
       final String requestId = _uuid.v4();
       final String privatePath;
       final int size;
-      if (kIsWeb) {
+      if (_isWeb) {
         final Uint8List? bytes = pendingBytes;
         if (bytes == null || bytes.isEmpty) {
           _setLoading(false);
@@ -287,7 +359,7 @@ class PrescriptionProvider extends ChangeNotifier {
       );
       await _storage.saveDraft(draft);
       if (!_isCurrent(generation, userId)) return null;
-      drafts = [...drafts, draft];
+      _setDrafts([...drafts, draft]);
       pendingImagePath = null;
       pendingFileSize = 0;
       pendingBytes = null;
@@ -358,11 +430,11 @@ class PrescriptionProvider extends ChangeNotifier {
   Future<bool> syncDraft(PrescriptionDraft draft) async {
     final int generation = _generation;
     if (!_isCurrent(generation, draft.userId)) return false;
-    if (!_beginOperation(draft.requestId)) return false;
+    if (!_beginOperation(draft.userId, draft.requestId)) return false;
     try {
       return await _syncDraft(draft, generation);
     } finally {
-      _endOperation(draft.requestId);
+      _endOperation(draft.userId, draft.requestId);
     }
   }
 
@@ -395,7 +467,7 @@ class PrescriptionProvider extends ChangeNotifier {
         );
         await _storage.saveDraft(current);
         if (!_isCurrent(generation, current.userId)) return false;
-        drafts = _replace(current);
+        _setDrafts(_replace(current));
         notifyListeners();
       } else {
         final Map<String, dynamic> server =
@@ -410,15 +482,14 @@ class PrescriptionProvider extends ChangeNotifier {
           );
           await _storage.saveDraft(current);
           if (!_isCurrent(generation, current.userId)) return false;
-          drafts = _replace(current);
+          _setDrafts(_replace(current));
           notifyListeners();
           _setLoading(false);
           return true;
         }
       }
-      if (kIsWeb) {
-        final Uint8List? bytes =
-            pendingBytes ?? await loadWebImageBytes(current.requestId);
+      if (_isWeb) {
+        final Uint8List? bytes = await loadWebImageBytes(current.requestId);
         if (!_isCurrent(generation, current.userId)) return false;
         if (bytes == null || bytes.isEmpty) {
           throw const DraftApiException('imageNotFound');
@@ -429,7 +500,6 @@ class PrescriptionProvider extends ChangeNotifier {
           mimeType: current.mimeType,
         );
         if (!_isCurrent(generation, current.userId)) return false;
-        pendingBytes = null;
       } else {
         await _api.uploadImage(
           draftId: draftId,
@@ -445,7 +515,7 @@ class PrescriptionProvider extends ChangeNotifier {
       );
       await _storage.saveDraft(current);
       if (!_isCurrent(generation, current.userId)) return false;
-      drafts = _replace(current);
+      _setDrafts(_replace(current));
       notifyListeners();
       _setLoading(false, generation: generation);
       return true;
@@ -460,7 +530,7 @@ class PrescriptionProvider extends ChangeNotifier {
         );
         await _storage.saveDraft(resumed);
         if (!_isCurrent(generation, current.userId)) return false;
-        drafts = _replace(resumed);
+        _setDrafts(_replace(resumed));
         notifyListeners();
         return true;
       }
@@ -503,11 +573,11 @@ class PrescriptionProvider extends ChangeNotifier {
 
   Future<bool> reviewDraft(PrescriptionDraft draft) async {
     if (!_isCurrent(_generation, draft.userId)) return false;
-    if (!_beginOperation(draft.requestId)) return false;
+    if (!_beginOperation(draft.userId, draft.requestId)) return false;
     try {
       return await _reviewDraft(draft);
     } finally {
-      _endOperation(draft.requestId);
+      _endOperation(draft.userId, draft.requestId);
     }
   }
 
@@ -535,7 +605,7 @@ class PrescriptionProvider extends ChangeNotifier {
       );
       await _storage.saveDraft(updated);
       if (!_isCurrent(generation, draft.userId)) return false;
-      drafts = _replace(updated);
+      _setDrafts(_replace(updated));
       _setLoading(false, generation: generation);
       return true;
     } on DraftApiException catch (e) {
@@ -557,11 +627,11 @@ class PrescriptionProvider extends ChangeNotifier {
 
   Future<bool> confirmDraft(PrescriptionDraft draft) async {
     if (!_isCurrent(_generation, draft.userId)) return false;
-    if (!_beginOperation(draft.requestId)) return false;
+    if (!_beginOperation(draft.userId, draft.requestId)) return false;
     try {
       return await _confirmDraft(draft);
     } finally {
-      _endOperation(draft.requestId);
+      _endOperation(draft.userId, draft.requestId);
     }
   }
 
@@ -593,7 +663,7 @@ class PrescriptionProvider extends ChangeNotifier {
       );
       await _storage.saveDraft(updated);
       if (!_isCurrent(generation, draft.userId)) return false;
-      drafts = _replace(updated);
+      _setDrafts(_replace(updated));
       _setLoading(false, generation: generation);
       return true;
     } on DraftApiException catch (e) {
@@ -615,11 +685,11 @@ class PrescriptionProvider extends ChangeNotifier {
 
   Future<bool> reviewAndConfirm(PrescriptionDraft draft) async {
     if (!_isCurrent(_generation, draft.userId)) return false;
-    if (!_beginOperation(draft.requestId)) return false;
+    if (!_beginOperation(draft.userId, draft.requestId)) return false;
     try {
       return await _reviewAndConfirm(draft);
     } finally {
-      _endOperation(draft.requestId);
+      _endOperation(draft.userId, draft.requestId);
     }
   }
 
@@ -658,7 +728,7 @@ class PrescriptionProvider extends ChangeNotifier {
       );
       await _storage.saveDraft(updated);
       if (!_isCurrent(generation, draft.userId)) return false;
-      drafts = _replace(updated);
+      _setDrafts(_replace(updated));
       _setLoading(false, generation: generation);
       return true;
     } on DraftApiException catch (e) {
@@ -681,8 +751,7 @@ class PrescriptionProvider extends ChangeNotifier {
   Future<bool> retryDraft(PrescriptionDraft draft) async {
     final int generation = _generation;
     if (!_isCurrent(generation, draft.userId)) return false;
-    if (_retryInFlightRequestIds.contains(draft.requestId)) return false;
-    _retryInFlightRequestIds.add(draft.requestId);
+    if (!_beginOperation(draft.userId, draft.requestId)) return false;
     try {
       if (draft.status == DraftStatus.saved) return true;
       if (draft.userId.isEmpty || draft.patientId.isEmpty) {
@@ -701,20 +770,20 @@ class PrescriptionProvider extends ChangeNotifier {
       );
       await _storage.saveDraft(toRetry);
       if (!_isCurrent(generation, draft.userId)) return false;
-      drafts = _replace(toRetry);
+      _setDrafts(_replace(toRetry));
       notifyListeners();
       if (draft.draftId != null && draft.errorKey == 'reviewFailed') {
-        return await reviewDraft(toRetry);
+        return await _reviewDraft(toRetry);
       }
       if (draft.draftId != null && draft.errorKey == 'confirmFailed') {
-        return await confirmDraft(toRetry);
+        return await _confirmDraft(toRetry);
       }
       if (draft.draftId != null && draft.errorKey == 'reviewRequiredFirst') {
-        return await reviewAndConfirm(toRetry);
+        return await _reviewAndConfirm(toRetry);
       }
-      return await syncDraft(toRetry);
+      return await _syncDraft(toRetry, generation);
     } finally {
-      _retryInFlightRequestIds.remove(draft.requestId);
+      _endOperation(draft.userId, draft.requestId);
     }
   }
 
@@ -726,23 +795,40 @@ class PrescriptionProvider extends ChangeNotifier {
       requestId: draft.requestId,
     );
     if (!_isCurrent(generation, draft.userId)) return;
-    if (kIsWeb) await _deleteWebBytes(draft.requestId);
-    drafts = drafts.where((d) => d.requestId != draft.requestId).toList();
+    if (_isWeb) await _deleteWebBytes(draft.requestId);
+    _setDrafts(drafts
+        .where(
+          (PrescriptionDraft d) =>
+              d.userId != draft.userId || d.requestId != draft.requestId,
+        )
+        .toList());
     notifyListeners();
   }
 
   List<PrescriptionDraft> _replace(PrescriptionDraft updated) {
     return drafts
-        .map((d) => d.requestId == updated.requestId ? updated : d)
+        .map(
+          (PrescriptionDraft d) =>
+              d.userId == updated.userId &&
+                      d.requestId == updated.requestId
+                  ? updated
+                  : d,
+        )
         .toList();
   }
 
   bool _isStaleFailure(PrescriptionDraft draft) {
     for (final PrescriptionDraft current in drafts) {
-      if (current.requestId != draft.requestId) continue;
-      return current.status == DraftStatus.saved ||
+      if (current.userId != draft.userId ||
+          current.requestId != draft.requestId) {
+        continue;
+      }
+      final bool isLaterStage = current.status == DraftStatus.saved ||
           current.status == DraftStatus.scanning ||
           current.status == DraftStatus.reviewRequired;
+      if (!isLaterStage) return false;
+      return current.status != draft.status ||
+          current.updatedAt.isAfter(draft.updatedAt);
     }
     return false;
   }
@@ -762,7 +848,7 @@ class PrescriptionProvider extends ChangeNotifier {
     );
     await _storage.saveDraft(failed);
     if (!_isCurrent(generation, draft.userId)) return;
-    drafts = _replace(failed);
+    _setDrafts(_replace(failed));
     notifyListeners();
   }
 
@@ -773,7 +859,7 @@ class PrescriptionProvider extends ChangeNotifier {
   ) async {
     if (!_isCurrent(generation, draft.userId)) return;
     if (draft.status == DraftStatus.saved) return;
-    if (_isStaleFailure(draft) && draft.status == DraftStatus.failed) return;
+    if (_isStaleFailure(draft)) return;
     final PrescriptionDraft kept = draft.copyWith(
       status: draft.status == DraftStatus.failed
           ? DraftStatus.reviewRequired
@@ -783,7 +869,7 @@ class PrescriptionProvider extends ChangeNotifier {
     );
     await _storage.saveDraft(kept);
     if (!_isCurrent(generation, draft.userId)) return;
-    drafts = _replace(kept);
+    _setDrafts(_replace(kept));
     notifyListeners();
   }
 
