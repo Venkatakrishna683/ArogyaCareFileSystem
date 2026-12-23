@@ -39,8 +39,45 @@ class ProfileModel {
   bool get canAccessHospitalAdmin => effectiveRoles.contains('hospital_admin') && isApproved;
 
   Map<String, dynamic> toJson() => {
+        'userId': userId,
         'phone': phone,
         'locale': locale,
         'requested_role': requestedRole,
+        'effectiveRoles': effectiveRoles,
+        'isApproved': isApproved,
+        'sessionRevoked': sessionRevoked,
       };
+
+  static ProfileModel? fromCacheJson(Map<String, dynamic> json) {
+    final userId = json['userId'];
+    final phone = json['phone'];
+    final locale = json['locale'];
+    final requestedRole = json['requested_role'];
+    final effectiveRoles = json['effectiveRoles'];
+    final isApproved = json['isApproved'];
+    final sessionRevoked = json['sessionRevoked'];
+    if (userId is! String ||
+        userId.trim().isEmpty ||
+        phone is! String ||
+        phone.trim().isEmpty ||
+        locale is! String ||
+        locale.trim().isEmpty ||
+        requestedRole is! String ||
+        requestedRole.trim().isEmpty ||
+        effectiveRoles is! List ||
+        effectiveRoles.any((role) => role is! String) ||
+        isApproved is! bool ||
+        sessionRevoked is! bool) {
+      return null;
+    }
+    return ProfileModel(
+      userId: userId,
+      phone: phone,
+      locale: locale,
+      requestedRole: requestedRole,
+      effectiveRoles: List<String>.from(effectiveRoles),
+      isApproved: isApproved,
+      sessionRevoked: sessionRevoked,
+    );
+  }
 }

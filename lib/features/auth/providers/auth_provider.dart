@@ -4,10 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/profile_model.dart';
 import '../services/auth_service.dart';
+import '../services/profile_cache.dart';
 import '../../../core/l10n/app_strings.dart';
 
 class AuthProvider extends ChangeNotifier {
-  final _service = AuthService();
+  final AuthService _service;
+  final ProfileCache _profileCache;
+
+  AuthProvider({AuthService? service, ProfileCache? profileCache})
+      : _service = service ?? AuthService(),
+        _profileCache = profileCache ?? SecureProfileCache();
+
   bool isLoading = false;
   String selectedLanguage = 'English';
   String? phone;
@@ -140,9 +147,10 @@ class AuthProvider extends ChangeNotifier {
     if (savedLang != null) selectedLanguage = savedLang;
     final savedUserId = prefs.getString('saved_user_id');
     final savedPhone = prefs.getString('saved_phone');
+    profile = null;
     if (savedUserId == null || savedUserId.isEmpty) {
+      await _profileCache.clear();
       phone = savedPhone ?? prefs.getString('pending_phone');
-      profile = null;
       notifyListeners();
       return;
     }
@@ -168,7 +176,14 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       if (_isNetworkError(e)) {
         debugPrint('Restore offline - keeping cached session');
-        phone = savedPhone;
+        final cachedProfile = await _profileCache.read();
+        if (cachedProfile?.userId == savedUserId) {
+          profile = cachedProfile;
+          phone = cachedProfile!.phone;
+        } else {
+          if (cachedProfile != null) await _profileCache.clear();
+          phone = savedPhone;
+        }
         notifyListeners();
         return;
       }
@@ -177,6 +192,7 @@ class AuthProvider extends ChangeNotifier {
         await _service.signOut(savedUserId);
       } catch (_) {}
       await _clearPrescriptionState();
+      await _profileCache.clear();
       await prefs.remove('saved_phone');
       await prefs.remove('saved_user_id');
       await prefs.remove('pending_phone');
@@ -185,6 +201,7 @@ class AuthProvider extends ChangeNotifier {
       profile = null;
       phone = null;
     }
+    if (profile != null) await _profileCache.write(profile!);
     notifyListeners();
   }
 
@@ -282,6 +299,11 @@ class AuthProvider extends ChangeNotifier {
             await _clearPrescriptionState();
           }
           final prefs = await SharedPreferences.getInstance();
+          final previousUserId = prefs.getString('saved_user_id');
+          if (previousUserId != null && previousUserId != profile!.userId) {
+            await _profileCache.clear();
+          }
+          await _profileCache.write(profile!);
           await prefs.setString('saved_phone', phone!);
           await prefs.setString('saved_user_id', profile!.userId);
           await prefs.setString('saved_language', selectedLanguage);
@@ -289,12 +311,14 @@ class AuthProvider extends ChangeNotifier {
         } else {
           profile = null;
           final prefs = await SharedPreferences.getInstance();
+          await _profileCache.clear();
           await prefs.setString('saved_phone', phone!);
           await prefs.setString('pending_phone', phone!);
         }
       } else {
         profile = null;
         final prefs = await SharedPreferences.getInstance();
+        await _profileCache.clear();
         await prefs.setString('saved_phone', phone!);
         await prefs.setString('pending_phone', phone!);
       }
@@ -319,11 +343,17 @@ class AuthProvider extends ChangeNotifier {
     try {
       if (profile == null) {
         try {
+          final prefs = await SharedPreferences.getInstance();
+          final previousUserId = prefs.getString('saved_user_id');
           final freshProfile = await _service.getMe();
           profile = _buildProfile(freshProfile, phone ?? '');
           if (profile != null) {
             phone = profile!.phone;
-            final prefs = await SharedPreferences.getInstance();
+            if (previousUserId != null &&
+                previousUserId != profile!.userId) {
+              await _profileCache.clear();
+            }
+            await _profileCache.write(profile!);
             await prefs.setString('saved_phone', phone!);
             await prefs.setString('saved_user_id', profile!.userId);
           }
@@ -352,6 +382,7 @@ class AuthProvider extends ChangeNotifier {
       if (updated == null) throw Exception('INVALID_PROFILE_RESPONSE');
       profile = updated;
       phone = profile!.phone;
+      await _profileCache.write(profile!);
       error = null;
       notifyListeners();
       return true;
@@ -396,6 +427,7 @@ class AuthProvider extends ChangeNotifier {
     await prefs.remove('pending_phone');
     await prefs.remove('saved_role');
     await prefs.remove('auth_token');
+    await _profileCache.clear();
     await prefs.setString('saved_language', lang);
     profile = null;
     phone = null;
