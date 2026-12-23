@@ -20,13 +20,41 @@ class StorageException implements Exception {
 }
 
 class DraftStorageService {
+  DraftStorageService({
+    bool? isWeb,
+    Future<bool> Function(String key, String value)? writeString,
+  })  : _isWeb = isWeb ?? kIsWeb,
+        _writeString = writeString;
+
   static const String _keyPrefix = 'm1_04_drafts_';
 
   // ✅ FIX - Provider tho ade key vadali, lekapothe bytes dorakavu
   static const String _webImagePrefix = 'web_image_';
 
+  final bool _isWeb;
+  final Future<bool> Function(String key, String value)? _writeString;
+
   String _keyForUser(String userId) => '$_keyPrefix$userId';
   String _webImageKey(String requestId) => '$_webImagePrefix$requestId';
+
+  Future<bool> _setString(String key, String value) async {
+    final Future<bool> Function(String key, String value)? write = _writeString;
+    if (write != null) return write(key, value);
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    return prefs.setString(key, value);
+  }
+
+  Future<void> _saveString(String key, String value) async {
+    try {
+      if (!await _setString(key, value)) {
+        throw const StorageException('storageFull');
+      }
+    } on StorageException {
+      rethrow;
+    } catch (_) {
+      throw const StorageException('storageFailed');
+    }
+  }
 
   // App-private folder - veru app chadavaladhu
   Future<Directory> _privateDir() async {
@@ -43,18 +71,17 @@ class DraftStorageService {
     required String requestId,
     required Uint8List bytes,
   }) async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final bool ok =
-        await prefs.setString(_webImageKey(requestId), base64Encode(bytes));
-    if (!ok) {
-      // AC6 - Save avvakapothe phantom draft create cheyyakudadhu
-      throw const StorageException('storageFull');
-    }
+    await _saveString(_webImageKey(requestId), base64Encode(bytes));
   }
 
   Future<Uint8List?> loadWebImageBytes(String requestId) async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? encoded = prefs.getString(_webImageKey(requestId));
+    late final String? encoded;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      encoded = prefs.getString(_webImageKey(requestId));
+    } catch (_) {
+      throw const StorageException('storageFailed');
+    }
     if (encoded == null || encoded.isEmpty) return null;
     try {
       return base64Decode(encoded);
@@ -81,7 +108,7 @@ class DraftStorageService {
     // ✅ FIX Comment 2 - Web lo blob URL return cheyyakudadhu
     // Bytes teesi persist chesi, stable private key return cheyyali
     // Reload ayina ade requestId tho bytes recover avuthayi
-    if (kIsWeb) {
+    if (_isWeb) {
       try {
         final Uint8List bytes = await XFile(sourcePath).readAsBytes();
         if (bytes.isEmpty) {
@@ -133,7 +160,6 @@ class DraftStorageService {
       throw const StorageException('profileNotLoaded');
     }
 
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
     final List<PrescriptionDraft> all =
         await loadDraftsForUser(draft.userId);
     final int index =
@@ -144,10 +170,7 @@ class DraftStorageService {
       all.add(draft);
     }
     final String json = jsonEncode(all.map((d) => d.toJson()).toList());
-    final bool ok = await prefs.setString(_keyForUser(draft.userId), json);
-    if (!ok) {
-      throw const StorageException('storageFull');
-    }
+    await _saveString(_keyForUser(draft.userId), json);
   }
 
   // AC4 - Ee user vi matrame return cheyyali
@@ -155,37 +178,47 @@ class DraftStorageService {
     // ✅ FIX Comment 3 - Empty userId ayithe em load cheyyakudadhu
     if (userId.isEmpty) return [];
 
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? json = prefs.getString(_keyForUser(userId));
+    late final SharedPreferences prefs;
+    late final String? json;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      json = prefs.getString(_keyForUser(userId));
+    } catch (_) {
+      throw const StorageException('storageFailed');
+    }
     if (json == null || json.isEmpty) return [];
+    late final List<PrescriptionDraft> drafts;
     try {
       final List<dynamic> list = jsonDecode(json) as List<dynamic>;
-      final List<PrescriptionDraft> drafts = list
+      drafts = list
           .map((e) => PrescriptionDraft.fromJson(e as Map<String, dynamic>))
           .toList();
-
-      // AC6 - Image lekapothe phantom draft chupinchakudadhu
-      final List<PrescriptionDraft> valid = [];
-      for (final d in drafts) {
-        if (d.userId != userId) continue;
-
-        if (kIsWeb) {
-          // ✅ FIX Comment 2 - Blob URL unna patha drafts valid kaavu
-          // Persisted bytes unte matrame draft chupinchali
-          final Uint8List? bytes = await loadWebImageBytes(d.requestId);
-          if (bytes != null && bytes.isNotEmpty) {
-            valid.add(d);
-          }
-        } else {
-          if (await File(d.localPath).exists()) {
-            valid.add(d);
-          }
-        }
-      }
-      return valid;
     } catch (_) {
-      return [];
+      throw const StorageException('storageFailed');
     }
+
+    // AC6 - Preserve web metadata when image bytes are missing so the draft
+    // remains visible and can be explicitly deleted instead of disappearing.
+    final List<PrescriptionDraft> valid = [];
+    for (final PrescriptionDraft draft in drafts) {
+      if (draft.userId != userId) continue;
+      if (_isWeb) {
+        final Uint8List? bytes = await loadWebImageBytes(draft.requestId);
+        if (bytes != null && bytes.isNotEmpty) {
+          valid.add(draft);
+        } else {
+          valid.add(
+            draft.copyWith(
+              status: DraftStatus.failed,
+              errorKey: 'imageNotFound',
+            ),
+          );
+        }
+      } else if (await File(draft.localPath).exists()) {
+        valid.add(draft);
+      }
+    }
+    return valid;
   }
 
   Future<void> deleteDraft({
@@ -197,25 +230,28 @@ class DraftStorageService {
     final List<PrescriptionDraft> all = await loadDraftsForUser(userId);
     final int index = all.indexWhere((d) => d.requestId == requestId);
 
-    // ✅ FIX - Metadata lekapoyina web bytes clean cheyyali
-    if (kIsWeb) {
-      await deleteWebImageBytes(requestId);
+    if (index >= 0) {
+      final PrescriptionDraft draft = all.removeAt(index);
+      await _saveString(
+        _keyForUser(userId),
+        jsonEncode(all.map((d) => d.toJson()).toList()),
+      );
+      if (!_isWeb) {
+        final File file = File(draft.localPath);
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (e) {
+          debugPrint('Could not remove deleted prescription file: $e');
+        }
+      }
     }
-    if (index < 0) return;
-
-    final PrescriptionDraft draft = all[index];
-    if (!kIsWeb) {
+    if (_isWeb) {
       try {
-        final File f = File(draft.localPath);
-        if (await f.exists()) await f.delete();
-      } catch (_) {}
+        await deleteWebImageBytes(requestId);
+      } catch (e) {
+        debugPrint('Could not remove deleted prescription image: $e');
+      }
     }
-    all.removeAt(index);
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _keyForUser(userId),
-      jsonEncode(all.map((d) => d.toJson()).toList()),
-    );
   }
 
   // AC4 - SignOut ayithe ee user drafts ni memory nunchi clear cheyyali

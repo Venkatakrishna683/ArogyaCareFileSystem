@@ -5,9 +5,11 @@ import 'dart:typed_data';
 
 import 'package:arogya_care_file_system/features/prescription/models/prescription_draft.dart';
 import 'package:arogya_care_file_system/features/prescription/providers/prescription_provider.dart';
+import 'package:arogya_care_file_system/features/prescription/services/crop_service.dart';
 import 'package:arogya_care_file_system/features/prescription/services/draft_api_service.dart';
 import 'package:arogya_care_file_system/features/prescription/services/draft_storage_service.dart';
 import 'package:arogya_care_file_system/features/prescription/services/picker_service.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -118,14 +120,13 @@ void main() {
       expect(provider.drafts.single.status, DraftStatus.saved);
       expect(storage.items.single.status, DraftStatus.saved);
       expect(storage.saveCalls, 0);
+      expect(provider.lastErrorKey, isNull);
     });
 
     test('sign-out invalidates an in-flight request without persisting it',
         () async {
-      SharedPreferences.setMockInitialValues({
-        'web_image_request-1': base64Encode([1, 2, 3]),
-      });
       final _MemoryStorage storage = _MemoryStorage([]);
+      storage.webImages['request-1'] = Uint8List.fromList([1, 2, 3]);
       final _FakeApi api = _FakeApi()..createGate = Completer<void>();
       final PrescriptionProvider provider =
           _provider(storage, api, isWeb: true);
@@ -212,14 +213,12 @@ void main() {
 
     test('web retry uploads bytes for its draft, not pending capture bytes',
         () async {
-      SharedPreferences.setMockInitialValues({
-        'web_image_request-1': base64Encode([1, 2, 3]),
-      });
       final PrescriptionDraft uploading = _draft(
         status: DraftStatus.uploading,
         draftId: 'server-draft',
       );
       final _MemoryStorage storage = _MemoryStorage([]);
+      storage.webImages['request-1'] = Uint8List.fromList([1, 2, 3]);
       final _FakeApi api = _FakeApi();
       final PrescriptionProvider provider =
           _provider(storage, api, isWeb: true);
@@ -233,7 +232,400 @@ void main() {
       expect(api.uploadedBytes, [1, 2, 3]);
       expect(provider.pendingBytes?.toList(), [9, 9]);
     });
+
+    test('retry resumes a failed upload with the same server draft', () async {
+      final PrescriptionDraft queued = _draft();
+      final _MemoryStorage storage = _MemoryStorage([queued]);
+      final _FakeApi api = _FakeApi()
+        ..uploadError = const DraftApiException('uploadFailed');
+      final PrescriptionProvider provider = _provider(storage, api);
+      await provider.loadDrafts('user-1');
+
+      expect(provider.drafts.single.status, DraftStatus.failed);
+      final String? draftId = provider.drafts.single.draftId;
+      api.uploadError = null;
+
+      expect(await provider.retryDraft(provider.drafts.single), isTrue);
+
+      expect(api.createCalls, 1);
+      expect(api.uploadCalls, 2);
+      expect(provider.drafts.single.draftId, draftId);
+      expect(provider.drafts.single.status, DraftStatus.scanning);
+    });
+
+    test('confirmation advances a reviewed draft to saved', () async {
+      final PrescriptionDraft reviewed = _draft(
+        status: DraftStatus.reviewRequired,
+        draftId: 'server-draft',
+      );
+      final _MemoryStorage storage = _MemoryStorage([reviewed]);
+      final _FakeApi api = _FakeApi();
+      final PrescriptionProvider provider = _provider(storage, api);
+      await provider.loadDrafts('user-1');
+
+      expect(await provider.confirmDraft(reviewed), isTrue);
+
+      expect(api.confirmCalls, 1);
+      expect(provider.drafts.single.status, DraftStatus.saved);
+    });
+
+    test('web image write failure does not save metadata', () async {
+      final _MemoryStorage storage = _MemoryStorage([])..failWebImageSave = true;
+      final PrescriptionProvider provider =
+          _provider(storage, _FakeApi(), isWeb: true);
+      await provider.loadDrafts('user-1');
+      _setPendingWebImage(provider);
+
+      expect(
+        await provider.confirmPending(
+          userId: 'user-1',
+          patientId: 'patient-1',
+        ),
+        isNull,
+      );
+
+      expect(provider.lastErrorKey, 'storageFull');
+      expect(storage.saveCalls, 0);
+      expect(storage.webImages, isEmpty);
+    });
+
+    test('metadata write failure removes the just-stored web image', () async {
+      final _MemoryStorage storage = _MemoryStorage([])
+        ..failMetadataSave = true;
+      final PrescriptionProvider provider =
+          _provider(storage, _FakeApi(), isWeb: true);
+      await provider.loadDrafts('user-1');
+      _setPendingWebImage(provider);
+
+      expect(
+        await provider.confirmPending(
+          userId: 'user-1',
+          patientId: 'patient-1',
+        ),
+        isNull,
+      );
+
+      expect(storage.webImages, isEmpty);
+      expect(storage.items, isEmpty);
+    });
+
+    test('metadata failure removes the copied mobile image', () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp();
+      final File copiedFile = File('${tempDir.path}/copied.jpg');
+      await copiedFile.writeAsBytes([1, 2, 3]);
+      final _MemoryStorage storage = _MemoryStorage([])
+        ..failMetadataSave = true
+        ..copiedFilePath = copiedFile.path;
+      final PrescriptionProvider provider =
+          _provider(storage, _FakeApi(), isWeb: false);
+      await provider.loadDrafts('user-1');
+      provider.pendingImagePath = '${tempDir.path}/picked.jpg';
+      provider.pendingMimeType = 'image/jpeg';
+
+      expect(
+        await provider.confirmPending(
+          userId: 'user-1',
+          patientId: 'patient-1',
+        ),
+        isNull,
+      );
+
+      expect(await copiedFile.exists(), isFalse);
+      expect(storage.items, isEmpty);
+      await tempDir.delete(recursive: true);
+    });
+
+    test('upload error remains retryable when saving failed state fails',
+        () async {
+      final PrescriptionDraft queued = _draft();
+      final _MemoryStorage storage = _MemoryStorage([queued])
+        ..failMetadataSaveOnCall = 2;
+      final _FakeApi api = _FakeApi()
+        ..uploadError = const DraftApiException('uploadFailed');
+      final PrescriptionProvider provider = _provider(storage, api);
+
+      await expectLater(provider.loadDrafts('user-1'), completes);
+
+      expect(api.uploadCalls, 1);
+      expect(provider.drafts.single.status, DraftStatus.uploading);
+      expect(provider.lastErrorKey, 'storageFull');
+    });
+
+    test('already-uploaded recovery handles failed status persistence',
+        () async {
+      final PrescriptionDraft queued = _draft();
+      final _MemoryStorage storage = _MemoryStorage([queued])
+        ..failMetadataSaveOnCall = 2;
+      final _FakeApi api = _FakeApi()
+        ..uploadError = const DraftApiException('imageAlreadyUploaded');
+      final PrescriptionProvider provider = _provider(storage, api);
+
+      await expectLater(provider.loadDrafts('user-1'), completes);
+
+      expect(api.uploadCalls, 1);
+      expect(provider.drafts.single.status, DraftStatus.uploading);
+      expect(provider.lastErrorKey, 'storageFull');
+    });
+
+    test('review failure reports storage error when error state cannot persist',
+        () async {
+      final PrescriptionDraft review = _draft(
+        status: DraftStatus.reviewRequired,
+        draftId: 'server-draft',
+      );
+      final _MemoryStorage storage = _MemoryStorage([review])
+        ..failMetadataSave = true;
+      final _FakeApi api = _FakeApi()
+        ..reviewError = const DraftApiException('reviewFailed');
+      final PrescriptionProvider provider = _provider(storage, api);
+      await provider.loadDrafts('user-1');
+
+      expect(await provider.reviewDraft(review), isFalse);
+
+      expect(provider.drafts.single.status, DraftStatus.reviewRequired);
+      expect(provider.lastErrorKey, 'storageFull');
+    });
+
+    test('deleting a web draft removes its bytes only once', () async {
+      final PrescriptionDraft draft = _draft();
+      final _MemoryStorage storage = _MemoryStorage([draft])
+        ..webImages[draft.requestId] = Uint8List.fromList([1, 2, 3]);
+      final PrescriptionProvider provider =
+          _provider(storage, _FakeApi(), isWeb: true);
+      await provider.loadDrafts('user-1');
+
+      await provider.deleteDraft(draft);
+
+      expect(storage.deleteWebImageCalls, 1);
+      expect(storage.webImages, isEmpty);
+      expect(provider.drafts, isEmpty);
+    });
+
+    test('web draft metadata and image bytes survive reload', () async {
+      SharedPreferences.setMockInitialValues({});
+      final DraftStorageService firstStorage =
+          DraftStorageService(isWeb: true);
+      final PrescriptionDraft draft = _draft();
+      await firstStorage.saveWebImageBytes(
+        requestId: draft.requestId,
+        bytes: Uint8List.fromList([1, 2, 3]),
+      );
+      await firstStorage.saveDraft(draft);
+
+      final DraftStorageService afterReload =
+          DraftStorageService(isWeb: true);
+      final List<PrescriptionDraft> loaded =
+          await afterReload.loadDraftsForUser(draft.userId);
+
+      expect(loaded.single.requestId, draft.requestId);
+      expect(
+        (await afterReload.loadWebImageBytes(draft.requestId))?.toList(),
+        [1, 2, 3],
+      );
+    });
+
+    test('missing and corrupt web bytes keep drafts visible as failed',
+        () async {
+      final PrescriptionDraft missing = _draft();
+      final PrescriptionDraft corrupt = _draft(
+        requestId: 'request-corrupt',
+      );
+      SharedPreferences.setMockInitialValues({
+        'm1_04_drafts_user-1': jsonEncode([
+          missing.toJson(),
+          corrupt.toJson(),
+        ]),
+        'web_image_request-corrupt': '%%%invalid-base64%%%',
+      });
+      final DraftStorageService storage = DraftStorageService(isWeb: true);
+
+      final List<PrescriptionDraft> loaded =
+          await storage.loadDraftsForUser('user-1');
+
+      expect(loaded, hasLength(2));
+      expect(loaded.every((d) => d.status == DraftStatus.failed), isTrue);
+      expect(loaded.every((d) => d.errorKey == 'imageNotFound'), isTrue);
+    });
+
+    test('web image quota failure is surfaced as storage full', () async {
+      final DraftStorageService storage = DraftStorageService(
+        isWeb: true,
+        writeString: (key, value) async => false,
+      );
+
+      await expectLater(
+        storage.saveWebImageBytes(
+          requestId: 'request-1',
+          bytes: Uint8List.fromList([1, 2, 3]),
+        ),
+        throwsA(
+          isA<StorageException>().having(
+            (StorageException error) => error.errorKey,
+            'errorKey',
+            'storageFull',
+          ),
+        ),
+      );
+    });
+
+    test('metadata quota failure is surfaced without reporting a saved draft',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final DraftStorageService storage = DraftStorageService(
+        isWeb: true,
+        writeString: (key, value) async => false,
+      );
+
+      await expectLater(
+        storage.saveDraft(_draft()),
+        throwsA(
+          isA<StorageException>().having(
+            (StorageException error) => error.errorKey,
+            'errorKey',
+            'storageFull',
+          ),
+        ),
+      );
+    });
+
+    test('corrupt persisted metadata is not silently overwritten', () async {
+      SharedPreferences.setMockInitialValues({
+        'm1_04_drafts_user-1': '{not valid json',
+      });
+      final DraftStorageService storage = DraftStorageService(isWeb: true);
+
+      await expectLater(
+        storage.saveDraft(_draft()),
+        throwsA(
+          isA<StorageException>().having(
+            (StorageException error) => error.errorKey,
+            'errorKey',
+            'storageFailed',
+          ),
+        ),
+      );
+    });
+
+    test('web picker flow invokes cropping and uses the cropped image',
+        () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp();
+      final File picked = File('${tempDir.path}/picked.jpg');
+      final File cropped = File('${tempDir.path}/cropped.jpg');
+      await picked.writeAsBytes([1, 2, 3]);
+      await cropped.writeAsBytes([4, 5, 6, 7]);
+      final _FakeCropper cropper = _FakeCropper(result: cropped.path);
+      final PrescriptionProvider provider = _provider(
+        _MemoryStorage([]),
+        _FakeApi(),
+        isWeb: true,
+        picker: _FakePicker(pickedFile: XFile(picked.path)),
+        cropper: cropper,
+      );
+      await provider.loadDrafts('user-1');
+
+      await provider.pickAndCrop(
+        fromCamera: false,
+        context: _FakeBuildContext(),
+      );
+
+      expect(cropper.cropCalls, 1);
+      expect(cropper.lastSourcePath, picked.path);
+      expect(provider.pendingBytes?.toList(), [4, 5, 6, 7]);
+      await tempDir.delete(recursive: true);
+    });
+
+    test('successful crop uses configured JPEG MIME instead of source MIME',
+        () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp();
+      final File picked = File('${tempDir.path}/picked.png');
+      final File cropped = File('${tempDir.path}/cropped.png');
+      await picked.writeAsBytes([1, 2, 3]);
+      await cropped.writeAsBytes([4, 5, 6, 7]);
+      final PrescriptionProvider provider = _provider(
+        _MemoryStorage([]),
+        _FakeApi(),
+        isWeb: true,
+        picker: _FakePicker(pickedFile: XFile(picked.path)),
+        cropper: _FakeCropper(result: cropped.path),
+      );
+      await provider.loadDrafts('user-1');
+
+      await provider.pickAndCrop(
+        fromCamera: false,
+        context: _FakeBuildContext(),
+      );
+
+      expect(provider.pendingMimeType, 'image/jpeg');
+      await tempDir.delete(recursive: true);
+    });
+
+    test('crop cancellation keeps the picked image and crop errors surface',
+        () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp();
+      final File picked = File('${tempDir.path}/picked.jpg');
+      await picked.writeAsBytes([1, 2, 3]);
+      final _FakePicker picker = _FakePicker(pickedFile: XFile(picked.path));
+      final _FakeCropper cropper = _FakeCropper();
+      final PrescriptionProvider provider = _provider(
+        _MemoryStorage([]),
+        _FakeApi(),
+        isWeb: true,
+        picker: picker,
+        cropper: cropper,
+      );
+      await provider.loadDrafts('user-1');
+
+      await provider.pickAndCrop(
+        fromCamera: false,
+        context: _FakeBuildContext(),
+      );
+      expect(provider.pendingBytes?.toList(), [1, 2, 3]);
+
+      cropper.error = const CropException('cropFailed');
+      await provider.pickAndCrop(
+        fromCamera: false,
+        context: _FakeBuildContext(),
+      );
+
+      expect(provider.lastErrorKey, 'cropFailed');
+      expect(provider.pendingBytes?.toList(), [1, 2, 3]);
+      await tempDir.delete(recursive: true);
+    });
+
+    test('mobile picker continues to use the cropped file', () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp();
+      final File picked = File('${tempDir.path}/picked.jpg');
+      final File cropped = File('${tempDir.path}/cropped.jpg');
+      await picked.writeAsBytes([1, 2]);
+      await cropped.writeAsBytes([4, 5, 6]);
+      final _FakeCropper cropper = _FakeCropper(result: cropped.path);
+      final PrescriptionProvider provider = _provider(
+        _MemoryStorage([]),
+        _FakeApi(),
+        isWeb: false,
+        picker: _FakePicker(pickedFile: XFile(picked.path)),
+        cropper: cropper,
+      );
+      await provider.loadDrafts('user-1');
+
+      await provider.pickAndCrop(
+        fromCamera: false,
+        context: _FakeBuildContext(),
+      );
+
+      expect(cropper.cropCalls, 1);
+      expect(provider.pendingImagePath, cropped.path);
+      expect(provider.pendingFileSize, 3);
+      await tempDir.delete(recursive: true);
+    });
   });
+}
+
+void _setPendingWebImage(PrescriptionProvider provider) {
+  provider.pendingImagePath = 'blob://pending-image';
+  provider.pendingBytes = Uint8List.fromList([1, 2, 3]);
+  provider.pendingFileSize = 3;
+  provider.pendingMimeType = 'image/jpeg';
 }
 
 PrescriptionProvider _provider(
@@ -241,9 +633,11 @@ PrescriptionProvider _provider(
   _FakeApi api, {
   bool? isWeb,
   _FakePicker? picker,
+  PrescriptionCropService? cropper,
 }) {
   return PrescriptionProvider(
     picker: picker ?? _FakePicker(),
+    cropper: cropper,
     storage: storage,
     api: api,
     isWeb: isWeb,
@@ -251,13 +645,14 @@ PrescriptionProvider _provider(
 }
 
 PrescriptionDraft _draft({
+  String requestId = 'request-1',
   String userId = 'user-1',
   DraftStatus status = DraftStatus.queued,
   String? draftId,
 }) {
   final DateTime now = DateTime.now();
   return PrescriptionDraft(
-    requestId: 'request-1',
+    requestId: requestId,
     draftId: draftId,
     userId: userId,
     patientId: 'patient-1',
@@ -271,10 +666,16 @@ PrescriptionDraft _draft({
 }
 
 class _MemoryStorage extends DraftStorageService {
-  _MemoryStorage(this.items);
+  _MemoryStorage(this.items) : super(isWeb: true);
 
   List<PrescriptionDraft> items;
   int saveCalls = 0;
+  bool failWebImageSave = false;
+  bool failMetadataSave = false;
+  int? failMetadataSaveOnCall;
+  String? copiedFilePath;
+  int deleteWebImageCalls = 0;
+  final Map<String, Uint8List> webImages = <String, Uint8List>{};
 
   @override
   Future<List<PrescriptionDraft>> loadDraftsForUser(String userId) async =>
@@ -282,6 +683,10 @@ class _MemoryStorage extends DraftStorageService {
 
   @override
   Future<void> saveDraft(PrescriptionDraft draft) async {
+    if (failMetadataSave ||
+        saveCalls + 1 == failMetadataSaveOnCall) {
+      throw const StorageException('storageFull');
+    }
     saveCalls++;
     final int index = items.indexWhere(
       (PrescriptionDraft d) =>
@@ -292,6 +697,44 @@ class _MemoryStorage extends DraftStorageService {
     } else {
       items[index] = draft;
     }
+  }
+
+  @override
+  Future<String> copyToPrivateStorage({
+    required String sourcePath,
+    required String requestId,
+  }) async =>
+      copiedFilePath ?? sourcePath;
+
+  @override
+  Future<void> saveWebImageBytes({
+    required String requestId,
+    required Uint8List bytes,
+  }) async {
+    if (failWebImageSave) throw const StorageException('storageFull');
+    webImages[requestId] = bytes;
+  }
+
+  @override
+  Future<Uint8List?> loadWebImageBytes(String requestId) async =>
+      webImages[requestId];
+
+  @override
+  Future<void> deleteWebImageBytes(String requestId) async {
+    deleteWebImageCalls++;
+    webImages.remove(requestId);
+  }
+
+  @override
+  Future<void> deleteDraft({
+    required String userId,
+    required String requestId,
+  }) async {
+    items.removeWhere(
+      (PrescriptionDraft draft) =>
+          draft.userId == userId && draft.requestId == requestId,
+    );
+    await deleteWebImageBytes(requestId);
   }
 }
 
@@ -333,12 +776,22 @@ class _SnapshotBlockingStorage extends _MemoryStorage {
 }
 
 class _FakePicker extends PrescriptionPickerService {
-  _FakePicker({this.pauseSecondRetrieve = false});
+  _FakePicker({
+    this.pauseSecondRetrieve = false,
+    this.pickedFile,
+  });
 
   final bool pauseSecondRetrieve;
+  final XFile? pickedFile;
   final Completer<void> secondRetrieveStarted = Completer<void>();
   final Completer<void> releaseSecondRetrieve = Completer<void>();
   int retrieveCalls = 0;
+
+  @override
+  Future<XFile?> pickFromGallery() async => pickedFile;
+
+  @override
+  Future<XFile?> pickFromCamera() async => pickedFile;
 
   @override
   Future<XFile?> retrieveLostData() async {
@@ -351,14 +804,42 @@ class _FakePicker extends PrescriptionPickerService {
   }
 }
 
+class _FakeCropper extends PrescriptionCropService {
+  _FakeCropper({this.result});
+
+  String? result;
+  Object? error;
+  int cropCalls = 0;
+  String? lastSourcePath;
+
+  @override
+  Future<String?> cropImage({
+    required String sourcePath,
+    required BuildContext context,
+  }) async {
+    cropCalls++;
+    lastSourcePath = sourcePath;
+    final Object? failure = error;
+    if (failure != null) throw failure;
+    return result;
+  }
+}
+
+class _FakeBuildContext implements BuildContext {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeApi extends DraftApiService {
   int createCalls = 0;
   int getCalls = 0;
   int uploadCalls = 0;
+  int confirmCalls = 0;
   List<int>? uploadedBytes;
   Completer<void>? createGate;
   Completer<void> createStarted = Completer<void>();
   DraftApiException? reviewError;
+  DraftApiException? uploadError;
 
   @override
   Future<Map<String, dynamic>> createDraft({
@@ -384,6 +865,8 @@ class _FakeApi extends DraftApiService {
     required String mimeType,
   }) async {
     uploadCalls++;
+    final DraftApiException? error = uploadError;
+    if (error != null) throw error;
     return {'status': 'scanning'};
   }
 
@@ -394,8 +877,20 @@ class _FakeApi extends DraftApiService {
     required String mimeType,
   }) async {
     uploadCalls++;
+    final DraftApiException? error = uploadError;
+    if (error != null) throw error;
     uploadedBytes = List<int>.of(bytes);
     return {'status': 'scanning'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> confirmDraft({
+    required String draftId,
+    required int version,
+    required String requestId,
+  }) async {
+    confirmCalls++;
+    return {'status': 'saved'};
   }
 
   @override

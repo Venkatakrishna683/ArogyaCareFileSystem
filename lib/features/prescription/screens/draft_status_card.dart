@@ -1,12 +1,10 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../auth/providers/auth_provider.dart';
 import '../models/prescription_draft.dart';
 import '../providers/prescription_provider.dart';
+import '../widgets/prescription_draft_image.dart';
 
 class DraftStatusCard extends StatefulWidget {
   final PrescriptionDraft draft;
@@ -27,29 +25,7 @@ class DraftStatusCard extends StatefulWidget {
 }
 
 class _DraftStatusCardState extends State<DraftStatusCard> {
-  Future<Uint8List?>? _webBytesFuture;
-
   PrescriptionDraft get draft => widget.draft;
-
-  @override
-  void initState() {
-    super.initState();
-    if (kIsWeb) {
-      _webBytesFuture = context
-          .read<PrescriptionProvider>()
-          .loadWebImageBytes(draft.requestId);
-    }
-  }
-
-  @override
-  void didUpdateWidget(DraftStatusCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (kIsWeb && oldWidget.draft.requestId != draft.requestId) {
-      _webBytesFuture = context
-          .read<PrescriptionProvider>()
-          .loadWebImageBytes(draft.requestId);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,33 +141,13 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
   }
 
   Widget _buildImage(ColorScheme scheme) {
-    if (draft.localPath.isEmpty) {
-      return _placeholder(scheme);
-    }
-    if (kIsWeb) {
-      return FutureBuilder<Uint8List?>(
-        future: _webBytesFuture,
-        builder: (context, snapshot) {
-          final Uint8List? bytes = snapshot.data;
-          if (bytes == null || bytes.isEmpty) {
-            return _placeholder(scheme);
-          }
-          return Image.memory(
-            bytes,
-            width: 64,
-            height: 64,
-            fit: BoxFit.cover,
-            errorBuilder: (context, error, stack) => _placeholder(scheme),
-          );
-        },
-      );
-    }
-    return Image.file(
-      File(draft.localPath),
+    return PrescriptionDraftImage(
+      draft: draft,
       width: 64,
       height: 64,
       fit: BoxFit.cover,
-      errorBuilder: (context, error, stack) => _placeholder(scheme),
+      placeholder: _placeholder(scheme),
+      loadWebBytes: context.read<PrescriptionProvider>().loadWebImageBytes,
     );
   }
 

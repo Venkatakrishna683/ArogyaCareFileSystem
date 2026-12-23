@@ -1,12 +1,10 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../auth/providers/auth_provider.dart';
 import '../models/prescription_draft.dart';
 import '../providers/prescription_provider.dart';
+import '../widgets/prescription_draft_image.dart';
 
 class ReviewScreen extends StatefulWidget {
   final PrescriptionDraft draft;
@@ -20,19 +18,8 @@ class ReviewScreen extends StatefulWidget {
 class _ReviewScreenState extends State<ReviewScreen> {
   bool _isBusy = false;
   String? _errorKey;
-  Future<Uint8List?>? _webBytesFuture;
 
   PrescriptionDraft get _draft => widget.draft;
-
-  @override
-  void initState() {
-    super.initState();
-    if (kIsWeb) {
-      _webBytesFuture = context
-          .read<PrescriptionProvider>()
-          .loadWebImageBytes(_draft.requestId);
-    }
-  }
 
   Widget _placeholder(BuildContext context) {
     return Container(
@@ -45,29 +32,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
   }
 
-  Widget _buildImage(BuildContext context, PrescriptionDraft current) {
-    if (kIsWeb) {
-      return FutureBuilder<Uint8List?>(
-        future: _webBytesFuture,
-        builder: (context, snapshot) {
-          final Uint8List? bytes = snapshot.data;
-          if (bytes == null || bytes.isEmpty) {
-            return _placeholder(context);
-          }
-          return Image.memory(
-            bytes,
-            height: 320,
-            fit: BoxFit.contain,
-            errorBuilder: (context, error, stack) => _placeholder(context),
-          );
-        },
-      );
-    }
-    return Image.file(
-      File(current.localPath),
+  Widget _buildImage(
+    BuildContext context,
+    PrescriptionProvider provider,
+    PrescriptionDraft current,
+  ) {
+    return PrescriptionDraftImage(
+      draft: current,
+      width: double.infinity,
       height: 320,
       fit: BoxFit.contain,
-      errorBuilder: (context, error, stack) => _placeholder(context),
+      placeholder: _placeholder(context),
+      loadWebBytes: provider.loadWebImageBytes,
     );
   }
 
@@ -76,10 +52,22 @@ class _ReviewScreenState extends State<ReviewScreen> {
     final AuthProvider p = context.watch<AuthProvider>();
     final PrescriptionProvider provider =
         context.watch<PrescriptionProvider>();
-    final PrescriptionDraft current = provider.drafts.firstWhere(
-      (d) => d.requestId == _draft.requestId,
-      orElse: () => _draft,
+    final int draftIndex = provider.drafts.indexWhere(
+      (draft) =>
+          draft.userId == _draft.userId &&
+          draft.requestId == _draft.requestId,
     );
+    if (p.profile?.userId != _draft.userId || draftIndex < 0) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(p.t('review_prescription')),
+        ),
+        body: Center(
+          child: Text(p.t('not_signed_in')),
+        ),
+      );
+    }
+    final PrescriptionDraft current = provider.drafts[draftIndex];
     final bool canReview =
         current.status == DraftStatus.reviewRequired ||
             current.status == DraftStatus.scanning;
@@ -95,7 +83,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: _buildImage(context, current),
+              child: _buildImage(context, provider, current),
             ),
             const SizedBox(height: 16),
             Text(

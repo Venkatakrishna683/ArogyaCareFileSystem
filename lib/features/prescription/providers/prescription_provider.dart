@@ -1,9 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/prescription_draft.dart';
@@ -96,32 +95,11 @@ class PrescriptionProvider extends ChangeNotifier {
     return null;
   }
 
-  String _webImageKey(String requestId) => 'web_image_$requestId';
+  Future<Uint8List?> loadWebImageBytes(String requestId) =>
+      _storage.loadWebImageBytes(requestId);
 
-  Future<void> _saveWebBytes(String requestId, Uint8List bytes) async {
-    final prefs = await SharedPreferences.getInstance();
-    final bool ok =
-        await prefs.setString(_webImageKey(requestId), base64Encode(bytes));
-    if (!ok) {
-      throw const StorageException('storageFull');
-    }
-  }
-
-  Future<Uint8List?> loadWebImageBytes(String requestId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final String? encoded = prefs.getString(_webImageKey(requestId));
-    if (encoded == null || encoded.isEmpty) return null;
-    try {
-      return base64Decode(encoded);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> _deleteWebBytes(String requestId) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_webImageKey(requestId));
-  }
+  Future<void> _deleteWebBytes(String requestId) =>
+      _storage.deleteWebImageBytes(requestId);
 
   Future<void> loadDrafts(String userId) async {
     final String? requestedUserId = userId.isEmpty ? null : userId;
@@ -233,7 +211,7 @@ class PrescriptionProvider extends ChangeNotifier {
 
   Future<String?> pickAndCrop({
     required bool fromCamera,
-    required dynamic context,
+    required BuildContext context,
   }) async {
     if (_activeUserId == null) return null;
     final int generation = _generation;
@@ -257,7 +235,7 @@ class PrescriptionProvider extends ChangeNotifier {
       );
       if (!_isCurrent(generation)) return null;
       pendingImagePath = cropped ?? picked.path;
-      pendingMimeType = _mimeForPath(pendingImagePath!) ?? mime;
+      pendingMimeType = cropped == null ? mime : 'image/jpeg';
       if (_isWeb) {
         pendingBytes = await XFile(pendingImagePath!).readAsBytes();
         if (!_isCurrent(generation)) return null;
@@ -320,9 +298,12 @@ class PrescriptionProvider extends ChangeNotifier {
       _setError('invalidFile');
       return null;
     }
+    final String requestId = _uuid.v4();
+    bool webImageMayExist = false;
+    bool metadataSaved = false;
+    String? copiedFilePath;
     try {
       _setLoading(true, generation: generation);
-      final String requestId = _uuid.v4();
       final String privatePath;
       final int size;
       if (_isWeb) {
@@ -332,7 +313,11 @@ class PrescriptionProvider extends ChangeNotifier {
           _setError('noImageSelected');
           return null;
         }
-        await _saveWebBytes(requestId, bytes);
+        webImageMayExist = true;
+        await _storage.saveWebImageBytes(
+          requestId: requestId,
+          bytes: bytes,
+        );
         if (!_isCurrent(generation, userId)) return null;
         privatePath = 'web-private://$requestId';
         size = bytes.length;
@@ -341,6 +326,7 @@ class PrescriptionProvider extends ChangeNotifier {
           sourcePath: path,
           requestId: requestId,
         );
+        copiedFilePath = privatePath;
         if (!_isCurrent(generation, userId)) return null;
         size = await File(privatePath).length();
         if (!_isCurrent(generation, userId)) return null;
@@ -358,6 +344,7 @@ class PrescriptionProvider extends ChangeNotifier {
         updatedAt: now,
       );
       await _storage.saveDraft(draft);
+      metadataSaved = true;
       if (!_isCurrent(generation, userId)) return null;
       _setDrafts([...drafts, draft]);
       pendingImagePath = null;
@@ -376,6 +363,22 @@ class PrescriptionProvider extends ChangeNotifier {
       if (!_isCurrent(generation, userId)) return null;
       _setError('draftCreateFailed');
       return null;
+    } finally {
+      if (webImageMayExist && !metadataSaved) {
+        try {
+          await _deleteWebBytes(requestId);
+        } catch (e) {
+          debugPrint('Could not remove uncommitted prescription image: $e');
+        }
+      }
+      if (copiedFilePath != null && !metadataSaved) {
+        try {
+          final File copiedFile = File(copiedFilePath);
+          if (await copiedFile.exists()) await copiedFile.delete();
+        } catch (e) {
+          debugPrint('Could not remove uncommitted prescription file: $e');
+        }
+      }
     }
   }
 
@@ -519,31 +522,53 @@ class PrescriptionProvider extends ChangeNotifier {
       notifyListeners();
       _setLoading(false, generation: generation);
       return true;
+    } on StorageException catch (e) {
+      _setLoading(false, generation: generation);
+      if (!_isCurrent(generation, current.userId)) return false;
+      _setError(e.errorKey);
+      return false;
     } on DraftApiException catch (e) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, current.userId)) return false;
       if (e.errorKey == 'imageAlreadyUploaded') {
+        if (_isStaleFailure(current)) return false;
         final PrescriptionDraft resumed = current.copyWith(
           status: DraftStatus.scanning,
           updatedAt: DateTime.now(),
           clearError: true,
         );
-        await _storage.saveDraft(resumed);
+        try {
+          await _storage.saveDraft(resumed);
+        } on StorageException catch (storageError) {
+          if (_isCurrent(generation, current.userId)) {
+            _setError(storageError.errorKey);
+          }
+          return false;
+        } catch (_) {
+          if (_isCurrent(generation, current.userId)) {
+            _setError('storageFailed');
+          }
+          return false;
+        }
         if (!_isCurrent(generation, current.userId)) return false;
         _setDrafts(_replace(resumed));
         notifyListeners();
         return true;
       }
-      await _markFailed(current, e.errorKey, generation);
+      if (_isStaleFailure(current)) return false;
+      final String? storageError =
+          await _markFailed(current, e.errorKey, generation);
       if (!_isCurrent(generation, current.userId)) return false;
-      _setError(e.errorKey);
+      _setError(storageError ?? e.errorKey);
       return false;
     } catch (_) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, current.userId)) return false;
-      await _markFailed(current, 'uploadFailed', generation);
+      if (_isStaleFailure(current)) return false;
+      final String? storageError =
+          await _markFailed(current, 'uploadFailed', generation);
       if (!_isCurrent(generation, current.userId)) return false;
-      _setError('uploadFailed');
+      _setError(storageError ?? 'uploadFailed');
       return false;
     }
   }
@@ -611,16 +636,20 @@ class PrescriptionProvider extends ChangeNotifier {
     } on DraftApiException catch (e) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      await _keepStageWithError(draft, e.errorKey, generation);
+      if (_isStaleFailure(draft)) return false;
+      final String? storageError =
+          await _keepStageWithError(draft, e.errorKey, generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      _setError(e.errorKey);
+      _setError(storageError ?? e.errorKey);
       return false;
     } catch (_) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      await _keepStageWithError(draft, 'reviewFailed', generation);
+      if (_isStaleFailure(draft)) return false;
+      final String? storageError =
+          await _keepStageWithError(draft, 'reviewFailed', generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      _setError('reviewFailed');
+      _setError(storageError ?? 'reviewFailed');
       return false;
     }
   }
@@ -669,16 +698,20 @@ class PrescriptionProvider extends ChangeNotifier {
     } on DraftApiException catch (e) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      await _keepStageWithError(draft, e.errorKey, generation);
+      if (_isStaleFailure(draft)) return false;
+      final String? storageError =
+          await _keepStageWithError(draft, e.errorKey, generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      _setError(e.errorKey);
+      _setError(storageError ?? e.errorKey);
       return false;
     } catch (_) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      await _keepStageWithError(draft, 'confirmFailed', generation);
+      if (_isStaleFailure(draft)) return false;
+      final String? storageError =
+          await _keepStageWithError(draft, 'confirmFailed', generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      _setError('confirmFailed');
+      _setError(storageError ?? 'confirmFailed');
       return false;
     }
   }
@@ -734,16 +767,20 @@ class PrescriptionProvider extends ChangeNotifier {
     } on DraftApiException catch (e) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      await _keepStageWithError(draft, e.errorKey, generation);
+      if (_isStaleFailure(draft)) return false;
+      final String? storageError =
+          await _keepStageWithError(draft, e.errorKey, generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      _setError(e.errorKey);
+      _setError(storageError ?? e.errorKey);
       return false;
     } catch (_) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      await _keepStageWithError(draft, 'confirmFailed', generation);
+      if (_isStaleFailure(draft)) return false;
+      final String? storageError =
+          await _keepStageWithError(draft, 'confirmFailed', generation);
       if (!_isCurrent(generation, draft.userId)) return false;
-      _setError('confirmFailed');
+      _setError(storageError ?? 'confirmFailed');
       return false;
     }
   }
@@ -768,7 +805,15 @@ class PrescriptionProvider extends ChangeNotifier {
         updatedAt: DateTime.now(),
         clearError: true,
       );
-      await _storage.saveDraft(toRetry);
+      try {
+        await _storage.saveDraft(toRetry);
+      } on StorageException catch (e) {
+        if (_isCurrent(generation, draft.userId)) _setError(e.errorKey);
+        return false;
+      } catch (_) {
+        if (_isCurrent(generation, draft.userId)) _setError('storageFailed');
+        return false;
+      }
       if (!_isCurrent(generation, draft.userId)) return false;
       _setDrafts(_replace(toRetry));
       notifyListeners();
@@ -795,7 +840,6 @@ class PrescriptionProvider extends ChangeNotifier {
       requestId: draft.requestId,
     );
     if (!_isCurrent(generation, draft.userId)) return;
-    if (_isWeb) await _deleteWebBytes(draft.requestId);
     _setDrafts(drafts
         .where(
           (PrescriptionDraft d) =>
@@ -833,33 +877,40 @@ class PrescriptionProvider extends ChangeNotifier {
     return false;
   }
 
-  Future<void> _markFailed(
+  Future<String?> _markFailed(
     PrescriptionDraft draft,
     String errorKey,
     int generation,
   ) async {
-    if (!_isCurrent(generation, draft.userId)) return;
-    if (draft.status == DraftStatus.saved) return;
-    if (_isStaleFailure(draft)) return;
+    if (!_isCurrent(generation, draft.userId)) return null;
+    if (draft.status == DraftStatus.saved) return null;
+    if (_isStaleFailure(draft)) return null;
     final PrescriptionDraft failed = draft.copyWith(
       status: DraftStatus.failed,
       updatedAt: DateTime.now(),
       errorKey: errorKey,
     );
-    await _storage.saveDraft(failed);
-    if (!_isCurrent(generation, draft.userId)) return;
+    try {
+      await _storage.saveDraft(failed);
+    } on StorageException catch (e) {
+      return e.errorKey;
+    } catch (_) {
+      return 'storageFailed';
+    }
+    if (!_isCurrent(generation, draft.userId)) return null;
     _setDrafts(_replace(failed));
     notifyListeners();
+    return null;
   }
 
-  Future<void> _keepStageWithError(
+  Future<String?> _keepStageWithError(
     PrescriptionDraft draft,
     String errorKey,
     int generation,
   ) async {
-    if (!_isCurrent(generation, draft.userId)) return;
-    if (draft.status == DraftStatus.saved) return;
-    if (_isStaleFailure(draft)) return;
+    if (!_isCurrent(generation, draft.userId)) return null;
+    if (draft.status == DraftStatus.saved) return null;
+    if (_isStaleFailure(draft)) return null;
     final PrescriptionDraft kept = draft.copyWith(
       status: draft.status == DraftStatus.failed
           ? DraftStatus.reviewRequired
@@ -867,10 +918,17 @@ class PrescriptionProvider extends ChangeNotifier {
       updatedAt: DateTime.now(),
       errorKey: errorKey,
     );
-    await _storage.saveDraft(kept);
-    if (!_isCurrent(generation, draft.userId)) return;
+    try {
+      await _storage.saveDraft(kept);
+    } on StorageException catch (e) {
+      return e.errorKey;
+    } catch (_) {
+      return 'storageFailed';
+    }
+    if (!_isCurrent(generation, draft.userId)) return null;
     _setDrafts(_replace(kept));
     notifyListeners();
+    return null;
   }
 
   String? _extractDraftId(Map<String, dynamic> data) {

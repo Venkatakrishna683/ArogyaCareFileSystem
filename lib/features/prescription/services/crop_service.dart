@@ -39,6 +39,9 @@ class PrescriptionCropService {
           ),
           WebUiSettings(
             context: context,
+            rotatable: true,
+            scalable: true,
+            zoomable: true,
           ),
         ],
       );
