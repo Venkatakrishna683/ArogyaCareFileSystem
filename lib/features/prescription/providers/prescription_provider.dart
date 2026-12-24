@@ -162,7 +162,8 @@ class PrescriptionProvider extends ChangeNotifier {
       if (currentIndex < 0) continue;
       final PrescriptionDraft current = drafts[currentIndex];
       if (current.status == DraftStatus.queued ||
-          current.status == DraftStatus.uploading) {
+          current.status == DraftStatus.uploading ||
+          current.status == DraftStatus.scanning) {
         await syncDraft(current);
       }
     }
