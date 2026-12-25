@@ -55,6 +55,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('saved_user_id', 'user-1');
     final cache = _MemoryProfileCache(_profile('user-1'));
+    bool clearedPrescriptionState = false;
     final provider = AuthProvider(
       service: _FakeAuthService(
         verifyOtpHandler: () async => {
@@ -71,12 +72,15 @@ void main() {
         },
       ),
       profileCache: cache,
-    );
+    )..onClearPrescriptionState = () async {
+        clearedPrescriptionState = true;
+      };
 
     expect(await provider.verifyOtp('5552000000', '123456'), isTrue);
 
     expect(cache.profile?.userId, 'user-2');
     expect(cache.events, ['clear', 'write:user-2']);
+    expect(clearedPrescriptionState, isTrue);
     expect(prefs.getString('saved_user_id'), 'user-2');
     provider.dispose();
   });

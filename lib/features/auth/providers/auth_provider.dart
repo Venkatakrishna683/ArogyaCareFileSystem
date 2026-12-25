@@ -154,14 +154,11 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    await AuthService.loadToken();
-    if (AuthService.authToken == null || AuthService.authToken!.isEmpty) {
-      phone = savedPhone;
-      profile = null;
-      notifyListeners();
-      return;
-    }
     try {
+      // getMe obtains its bearer from the current Supabase session and
+      // refreshes an expired session. A cached access token is not proof that
+      // the session is still valid, and an absent token must not block an
+      // offline restore from the encrypted profile cache.
       final data = await _service.getMe();
       selectedLanguage = _backendLocaleToLanguage(data['locale'] as String?);
       final backendPhone = (data['phone'] as String? ?? '').trim();
@@ -293,14 +290,13 @@ class AuthProvider extends ChangeNotifier {
       if (profileData != null) {
         profile = _buildProfile(profileData, phone!);
         if (profile != null) {
-          if (previousUserId != null &&
-              previousUserId.isNotEmpty &&
-              previousUserId != profile!.userId) {
-            await _clearPrescriptionState();
-          }
           final prefs = await SharedPreferences.getInstance();
-          final previousUserId = prefs.getString('saved_user_id');
-          if (previousUserId != null && previousUserId != profile!.userId) {
+          final String? savedUserId = prefs.getString('saved_user_id');
+          final String? priorAccountId = previousUserId ?? savedUserId;
+          if (priorAccountId != null &&
+              priorAccountId.isNotEmpty &&
+              priorAccountId != profile!.userId) {
+            await _clearPrescriptionState();
             await _profileCache.clear();
           }
           await _profileCache.write(profile!);

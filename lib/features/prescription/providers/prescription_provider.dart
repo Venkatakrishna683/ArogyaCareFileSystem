@@ -436,7 +436,17 @@ class PrescriptionProvider extends ChangeNotifier {
     if (!_isCurrent(generation, draft.userId)) return false;
     if (!_beginOperation(draft.userId, draft.requestId)) return false;
     try {
-      return await _syncDraft(draft, generation);
+      // A load can resume after an earlier sync has already advanced this
+      // request. Always reconcile against the latest in-memory draft so a
+      // stale queued snapshot cannot create or upload it a second time.
+      final int currentIndex = drafts.indexWhere(
+        (PrescriptionDraft current) =>
+            current.userId == draft.userId &&
+            current.requestId == draft.requestId,
+      );
+      final PrescriptionDraft current =
+          currentIndex < 0 ? draft : drafts[currentIndex];
+      return await _syncDraft(current, generation);
     } finally {
       _endOperation(draft.userId, draft.requestId);
     }

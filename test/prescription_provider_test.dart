@@ -836,6 +836,7 @@ class _FakeApi extends DraftApiService {
   int uploadCalls = 0;
   int confirmCalls = 0;
   List<int>? uploadedBytes;
+  bool hasUploadedImage = false;
   Completer<void>? createGate;
   Completer<void> createStarted = Completer<void>();
   DraftApiException? reviewError;
@@ -855,7 +856,10 @@ class _FakeApi extends DraftApiService {
   @override
   Future<Map<String, dynamic>> getDraft({required String draftId}) async {
     getCalls++;
-    return {'status': 'queued', 'version': 1};
+    return {
+      'status': hasUploadedImage ? 'scanning' : 'queued',
+      'version': 1,
+    };
   }
 
   @override
@@ -867,6 +871,7 @@ class _FakeApi extends DraftApiService {
     uploadCalls++;
     final DraftApiException? error = uploadError;
     if (error != null) throw error;
+    hasUploadedImage = true;
     return {'status': 'scanning'};
   }
 
@@ -880,6 +885,7 @@ class _FakeApi extends DraftApiService {
     final DraftApiException? error = uploadError;
     if (error != null) throw error;
     uploadedBytes = List<int>.of(bytes);
+    hasUploadedImage = true;
     return {'status': 'scanning'};
   }
 

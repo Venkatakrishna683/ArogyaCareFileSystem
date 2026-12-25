@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -58,7 +60,7 @@ void main() async {
   );
 }
 
-class ArogyaCareFileSystemApp extends StatelessWidget {
+class ArogyaCareFileSystemApp extends StatefulWidget {
   final AuthProvider auth;
   final PrescriptionProvider prescription;
   final String startRoute;
@@ -71,18 +73,49 @@ class ArogyaCareFileSystemApp extends StatelessWidget {
   });
 
   @override
+  State<ArogyaCareFileSystemApp> createState() =>
+      _ArogyaCareFileSystemAppState();
+}
+
+class _ArogyaCareFileSystemAppState extends State<ArogyaCareFileSystemApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resumeDraftSync());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _resumeDraftSync();
+  }
+
+  void _resumeDraftSync() {
+    final String? userId = widget.auth.profile?.userId;
+    if (userId == null || userId.isEmpty) return;
+    unawaited(widget.prescription.loadDrafts(userId));
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider.value(value: auth),
+        ChangeNotifierProvider.value(value: widget.auth),
         ChangeNotifierProvider(create: (_) => UploadProvider()),
-        ChangeNotifierProvider.value(value: prescription),
+        ChangeNotifierProvider.value(value: widget.prescription),
       ],
       child: MaterialApp.router(
         title: 'ArogyaFile',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
-        routerConfig: AppRouter.getRouter(startRoute),
+        routerConfig: AppRouter.getRouter(widget.startRoute),
       ),
     );
   }
