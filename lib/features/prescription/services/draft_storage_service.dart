@@ -133,10 +133,7 @@ class DraftStorageService {
 
       // ✅ FIX - HEIC ni .jpg ani marchakudadhu
       // Backend only PNG / JPEG / WEBP, migilina vi ikkade reject
-      if (ext != '.jpg' &&
-          ext != '.jpeg' &&
-          ext != '.png' &&
-          ext != '.webp') {
+      if (ext != '.jpg' && ext != '.jpeg' && ext != '.png' && ext != '.webp') {
         throw const StorageException('invalidFile');
       }
 
@@ -160,10 +157,8 @@ class DraftStorageService {
       throw const StorageException('profileNotLoaded');
     }
 
-    final List<PrescriptionDraft> all =
-        await loadDraftsForUser(draft.userId);
-    final int index =
-        all.indexWhere((d) => d.requestId == draft.requestId);
+    final List<PrescriptionDraft> all = await loadDraftsForUser(draft.userId);
+    final int index = all.indexWhere((d) => d.requestId == draft.requestId);
     if (index >= 0) {
       all[index] = draft;
     } else {
@@ -214,8 +209,27 @@ class DraftStorageService {
             ),
           );
         }
-      } else if (await File(draft.localPath).exists()) {
-        valid.add(draft);
+      } else {
+        try {
+          final File file = File(draft.localPath);
+          if (await file.exists() && await file.length() > 0) {
+            valid.add(draft);
+          } else {
+            valid.add(
+              draft.copyWith(
+                status: DraftStatus.failed,
+                errorKey: 'imageNotFound',
+              ),
+            );
+          }
+        } catch (_) {
+          valid.add(
+            draft.copyWith(
+              status: DraftStatus.failed,
+              errorKey: 'imageNotFound',
+            ),
+          );
+        }
       }
     }
     return valid;
@@ -253,5 +267,4 @@ class DraftStorageService {
       }
     }
   }
-
 }

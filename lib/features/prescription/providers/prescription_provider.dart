@@ -47,8 +47,7 @@ class PrescriptionProvider extends ChangeNotifier {
   String? pendingMimeType;
 
   bool _isCurrent(int generation, [String? userId]) =>
-      generation == _generation &&
-      (userId == null || _activeUserId == userId);
+      generation == _generation && (userId == null || _activeUserId == userId);
 
   void _setLoading(bool v, {int? generation}) {
     if (generation != null && !_isCurrent(generation)) return;
@@ -63,8 +62,7 @@ class PrescriptionProvider extends ChangeNotifier {
 
   void clearError() => _setError(null);
 
-  String _operationKey(String userId, String requestId) =>
-      '$userId:$requestId';
+  String _operationKey(String userId, String requestId) => '$userId:$requestId';
 
   bool _beginOperation(String userId, String requestId) {
     final String key = _operationKey(userId, requestId);
@@ -83,6 +81,21 @@ class PrescriptionProvider extends ChangeNotifier {
   void _setDrafts(List<PrescriptionDraft> value) {
     drafts = value;
     _draftsRevision++;
+  }
+
+  bool _shouldSyncOnLoad(PrescriptionDraft draft) {
+    if (draft.status == DraftStatus.queued ||
+        draft.status == DraftStatus.uploading ||
+        draft.status == DraftStatus.scanning) {
+      return true;
+    }
+    return draft.status == DraftStatus.failed &&
+        const <String>{
+          'draftCreateFailed',
+          'draftFetchFailed',
+          'notSignedIn',
+          'uploadFailed',
+        }.contains(draft.errorKey);
   }
 
   String? _mimeForPath(String path) {
@@ -128,14 +141,12 @@ class PrescriptionProvider extends ChangeNotifier {
     try {
       loaded = await _storage.loadDraftsForUser(userId);
     } on StorageException catch (e) {
-      if (_isCurrent(generation, userId) &&
-          loadGeneration == _loadGeneration) {
+      if (_isCurrent(generation, userId) && loadGeneration == _loadGeneration) {
         _setError(e.errorKey);
       }
       return;
     } catch (_) {
-      if (_isCurrent(generation, userId) &&
-          loadGeneration == _loadGeneration) {
+      if (_isCurrent(generation, userId) && loadGeneration == _loadGeneration) {
         _setError('storageFailed');
       }
       return;
@@ -148,22 +159,18 @@ class PrescriptionProvider extends ChangeNotifier {
     _setDrafts(loaded);
     notifyListeners();
     await _recoverLostPickerData(generation);
-    if (!_isCurrent(generation, userId) ||
-        loadGeneration != _loadGeneration) {
+    if (!_isCurrent(generation, userId) || loadGeneration != _loadGeneration) {
       return;
     }
     for (final PrescriptionDraft loadedDraft in loaded) {
       if (!_isCurrent(generation, userId)) return;
       final int currentIndex = drafts.indexWhere(
         (PrescriptionDraft draft) =>
-            draft.userId == userId &&
-            draft.requestId == loadedDraft.requestId,
+            draft.userId == userId && draft.requestId == loadedDraft.requestId,
       );
       if (currentIndex < 0) continue;
       final PrescriptionDraft current = drafts[currentIndex];
-      if (current.status == DraftStatus.queued ||
-          current.status == DraftStatus.uploading ||
-          current.status == DraftStatus.scanning) {
+      if (_shouldSyncOnLoad(current)) {
         await syncDraft(current);
       }
     }
@@ -213,6 +220,7 @@ class PrescriptionProvider extends ChangeNotifier {
   Future<String?> pickAndCrop({
     required bool fromCamera,
     required BuildContext context,
+    required String cropTitle,
   }) async {
     if (_activeUserId == null) return null;
     final int generation = _generation;
@@ -234,6 +242,7 @@ class PrescriptionProvider extends ChangeNotifier {
       final String? cropped = await _cropper.cropImage(
         sourcePath: picked.path,
         context: context,
+        title: cropTitle,
       );
       if (!_isCurrent(generation)) return null;
       pendingImagePath = cropped ?? picked.path;
@@ -406,41 +415,43 @@ class PrescriptionProvider extends ChangeNotifier {
     return null;
   }
 
+  String? _extractOcrStatus(Map<String, dynamic> data) {
+    final dynamic ocr = data['ocr'];
+    if (ocr is Map<String, dynamic> && ocr['status'] is String) {
+      return ocr['status'] as String;
+    }
+    final dynamic nested = data['data'];
+    if (nested is Map<String, dynamic>) return _extractOcrStatus(nested);
+    return null;
+  }
+
+  int? _extractVersion(Map<String, dynamic> data) {
+    final dynamic version = data['version'];
+    if (version is int) return version;
+    if (version is num) return version.toInt();
+    final dynamic nested = data['data'];
+    if (nested is Map<String, dynamic>) return _extractVersion(nested);
+    return null;
+  }
+
+  DraftStatus? _mapOcrStatus(String? status) {
+    switch (status) {
+      case 'queued':
+      case 'processing':
+        return DraftStatus.scanning;
+      case 'draft_ready':
+      case 'manual_entry_required':
+      case 'superseded':
+        return DraftStatus.reviewRequired;
+      default:
+        return null;
+    }
+  }
+
   bool _isSavedServerStatus(String? serverStatus) {
     return serverStatus == 'active' ||
         serverStatus == 'confirmed' ||
         serverStatus == 'saved';
-  }
-
-  bool _imageAlreadyOnServer(String? serverStatus) {
-    return serverStatus == 'scanning' ||
-        serverStatus == 'reading' ||
-        serverStatus == 'review_required' ||
-        serverStatus == 'reviewRequired' ||
-        _isSavedServerStatus(serverStatus);
-  }
-
-  DraftStatus _mapServerStatus(String? serverStatus, DraftStatus fallback) {
-    switch (serverStatus) {
-      case 'active':
-      case 'confirmed':
-      case 'saved':
-        return DraftStatus.saved;
-      case 'review_required':
-      case 'reviewRequired':
-        return DraftStatus.reviewRequired;
-      case 'scanning':
-      case 'reading':
-        return DraftStatus.scanning;
-      case 'uploading':
-        return DraftStatus.uploading;
-      case 'queued':
-      case 'created':
-      case 'draft':
-        return DraftStatus.queued;
-      default:
-        return fallback;
-    }
   }
 
   Future<bool> syncDraft(PrescriptionDraft draft) async {
@@ -496,13 +507,15 @@ class PrescriptionProvider extends ChangeNotifier {
         _setDrafts(_replace(current));
         notifyListeners();
       } else {
-        final Map<String, dynamic> server =
-            await _api.getDraft(draftId: draftId);
+        final Map<String, dynamic> server = await _api.getDraft(
+          draftId: draftId,
+          includeOcr: true,
+        );
         if (!_isCurrent(generation, current.userId)) return false;
         final String? serverStatus = _extractStatus(server);
-        if (_imageAlreadyOnServer(serverStatus)) {
+        if (_isSavedServerStatus(serverStatus)) {
           current = current.copyWith(
-            status: _mapServerStatus(serverStatus, DraftStatus.scanning),
+            status: DraftStatus.saved,
             updatedAt: DateTime.now(),
             clearError: true,
           );
@@ -512,6 +525,28 @@ class PrescriptionProvider extends ChangeNotifier {
           notifyListeners();
           _setLoading(false);
           return true;
+        }
+        final DraftStatus? ocrStatus = _mapOcrStatus(_extractOcrStatus(server));
+        if (ocrStatus != null) {
+          current = current.copyWith(
+            status: ocrStatus,
+            updatedAt: DateTime.now(),
+            clearError: true,
+          );
+          await _storage.saveDraft(current);
+          if (!_isCurrent(generation, current.userId)) return false;
+          _setDrafts(_replace(current));
+          notifyListeners();
+          _setLoading(false);
+          return true;
+        }
+        final dynamic serverImagePath = server['image_path'];
+        if (serverImagePath is String && serverImagePath.isNotEmpty) {
+          return await _startAndPersistOcr(
+            current,
+            current.draftId,
+            generation,
+          );
         }
       }
       if (_isWeb) {
@@ -534,17 +569,7 @@ class PrescriptionProvider extends ChangeNotifier {
         );
         if (!_isCurrent(generation, current.userId)) return false;
       }
-      current = current.copyWith(
-        status: DraftStatus.scanning,
-        updatedAt: DateTime.now(),
-        clearError: true,
-      );
-      await _storage.saveDraft(current);
-      if (!_isCurrent(generation, current.userId)) return false;
-      _setDrafts(_replace(current));
-      notifyListeners();
-      _setLoading(false, generation: generation);
-      return true;
+      return await _startAndPersistOcr(current, draftId, generation);
     } on StorageException catch (e) {
       _setLoading(false, generation: generation);
       if (!_isCurrent(generation, current.userId)) return false;
@@ -555,28 +580,32 @@ class PrescriptionProvider extends ChangeNotifier {
       if (!_isCurrent(generation, current.userId)) return false;
       if (e.errorKey == 'imageAlreadyUploaded') {
         if (_isStaleFailure(current)) return false;
-        final PrescriptionDraft resumed = current.copyWith(
-          status: DraftStatus.scanning,
-          updatedAt: DateTime.now(),
-          clearError: true,
-        );
         try {
-          await _storage.saveDraft(resumed);
+          return await _startAndPersistOcr(
+            current,
+            current.draftId,
+            generation,
+          );
         } on StorageException catch (storageError) {
           if (_isCurrent(generation, current.userId)) {
             _setError(storageError.errorKey);
           }
           return false;
-        } catch (_) {
+        } on DraftApiException catch (ocrError) {
+          final String? storageError =
+              await _markFailed(current, ocrError.errorKey, generation);
           if (_isCurrent(generation, current.userId)) {
-            _setError('storageFailed');
+            _setError(storageError ?? ocrError.errorKey);
+          }
+          return false;
+        } catch (_) {
+          final String? storageError =
+              await _markFailed(current, 'uploadFailed', generation);
+          if (_isCurrent(generation, current.userId)) {
+            _setError(storageError ?? 'uploadFailed');
           }
           return false;
         }
-        if (!_isCurrent(generation, current.userId)) return false;
-        _setDrafts(_replace(resumed));
-        notifyListeners();
-        return true;
       }
       if (_isStaleFailure(current)) return false;
       final String? storageError =
@@ -594,6 +623,44 @@ class PrescriptionProvider extends ChangeNotifier {
       _setError(storageError ?? 'uploadFailed');
       return false;
     }
+  }
+
+  Future<bool> _startAndPersistOcr(
+    PrescriptionDraft draft,
+    String? draftId,
+    int generation,
+  ) async {
+    if (draftId == null || !_isCurrent(generation, draft.userId)) return false;
+    final Map<String, dynamic> server = await _api.getDraft(draftId: draftId);
+    if (!_isCurrent(generation, draft.userId)) return false;
+    final int? version = _extractVersion(server);
+    if (version == null) {
+      throw const DraftApiException('draftFetchFailed');
+    }
+    await _api.startOcr(
+      draftId: draftId,
+      version: version,
+      requestId: draft.requestId,
+    );
+    if (!_isCurrent(generation, draft.userId)) return false;
+    final Map<String, dynamic> projection = await _api.getDraft(
+      draftId: draftId,
+      includeOcr: true,
+    );
+    if (!_isCurrent(generation, draft.userId)) return false;
+    final DraftStatus status =
+        _mapOcrStatus(_extractOcrStatus(projection)) ?? DraftStatus.scanning;
+    final PrescriptionDraft updated = draft.copyWith(
+      status: status,
+      updatedAt: DateTime.now(),
+      clearError: true,
+    );
+    await _storage.saveDraft(updated);
+    if (!_isCurrent(generation, draft.userId)) return false;
+    _setDrafts(_replace(updated));
+    notifyListeners();
+    _setLoading(false, generation: generation);
+    return true;
   }
 
   Future<int?> fetchVersion(PrescriptionDraft draft) async {
@@ -876,8 +943,7 @@ class PrescriptionProvider extends ChangeNotifier {
     return drafts
         .map(
           (PrescriptionDraft d) =>
-              d.userId == updated.userId &&
-                      d.requestId == updated.requestId
+              d.userId == updated.userId && d.requestId == updated.requestId
                   ? updated
                   : d,
         )

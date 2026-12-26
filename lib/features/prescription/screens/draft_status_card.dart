@@ -100,17 +100,18 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          FilledButton.tonal(
-                            onPressed: context
-                                    .read<PrescriptionProvider>()
-                                    .isOperationInFlight(
-                                      draft.userId,
-                                      draft.requestId,
-                                    )
-                                ? null
-                                : widget.onRetry,
-                            child: Text(p.t('retry')),
-                          ),
+                          if (draft.errorKey != 'imageNotFound')
+                            FilledButton.tonal(
+                              onPressed: context
+                                      .read<PrescriptionProvider>()
+                                      .isOperationInFlight(
+                                        draft.userId,
+                                        draft.requestId,
+                                      )
+                                  ? null
+                                  : widget.onRetry,
+                              child: Text(p.t('retry')),
+                            ),
                           if (draft.status == DraftStatus.failed) ...[
                             const SizedBox(width: 8),
                             TextButton(
@@ -223,7 +224,7 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
       case 'storageFull':
         return p.t('storage_full');
       case 'imageNotFound':
-        return p.t('image_required');
+        return p.t('image_not_found');
       case 'profileNotLoaded':
         return p.t('not_signed_in');
       case 'draftConflict':

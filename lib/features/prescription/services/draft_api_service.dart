@@ -1,7 +1,7 @@
 // M1-04 - M1-03 / KAN-7 Backend Client - Frontend only
 // Real Contract - supabase/functions/v1/handler.ts nunchi
 // Base: {SUPABASE_URL}/functions/v1/v1/...
-// Auth: Bearer Supabase JWT - M1-01 getMe tho same token - verifyOtp token ivvadhu
+// Auth: Bearer Supabase JWT from the persisted Supabase session.
 
 import 'dart:convert';
 import 'dart:io';
@@ -18,7 +18,6 @@ class DraftApiException implements Exception {
 }
 
 class DraftApiService {
-
   String get _base {
     const String url = SupabaseConfig.url;
     return url.replaceAll(RegExp(r'/$'), '');
@@ -26,8 +25,8 @@ class DraftApiService {
 
   // ✅ FIX - BIGGEST FIX - Token source okkate - AuthService.ensureToken()
   // Mundhu: currentSession matrame chusthundhi - Restart ayaka null -> notSignedIn
-  // Ippudu: SharedPreferences saved token -> currentSession -> refresh -> anonymous
-  // getMe ki em token vaduthundho - Draft ki kuda adhe token - patientId == user.id match avthundhi
+  // Uses the current Supabase session or refreshes it; it does not create a session.
+  // The backend authorizes draft operations against the authenticated session.
   Future<String> _token() async {
     final String? token = await AuthService.ensureToken();
     if (token != null && token.isNotEmpty) return token;
@@ -132,8 +131,7 @@ class DraftApiService {
     required List<int> bytes,
     required String mimeType,
   }) async {
-    final Uri uri =
-        Uri.parse('$_base/functions/v1/v1/drafts/$draftId/image');
+    final Uri uri = Uri.parse('$_base/functions/v1/v1/drafts/$draftId/image');
     final http.Response res = await http.put(
       uri,
       headers: await _headers(contentType: mimeType),
@@ -146,9 +144,14 @@ class DraftApiService {
   }
 
   // 3. Get Draft - GET /v1/drafts/{draftId} - version kosam
-  Future<Map<String, dynamic>> getDraft({required String draftId}) async {
-    final Uri uri =
-        Uri.parse('$_base/functions/v1/v1/drafts/$draftId');
+  Future<Map<String, dynamic>> getDraft({
+    required String draftId,
+    bool includeOcr = false,
+  }) async {
+    final Uri uri = Uri.parse(
+      '$_base/functions/v1/v1/drafts/$draftId'
+      '${includeOcr ? '?include=ocr' : ''}',
+    );
     final http.Response res = await http.get(
       uri,
       headers: await _headers(),
@@ -157,6 +160,28 @@ class DraftApiService {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
     throw _mapError(res, 'draftFetchFailed');
+  }
+
+  // 3b. Start OCR - POST /v1/drafts/{draftId}/ocr
+  // Uses the existing draft request idempotency key and backend contract.
+  Future<Map<String, dynamic>> startOcr({
+    required String draftId,
+    required int version,
+    required String requestId,
+  }) async {
+    final Uri uri = Uri.parse('$_base/functions/v1/v1/drafts/$draftId/ocr');
+    final http.Response res = await http.post(
+      uri,
+      headers: await _headers(
+        idempotencyKey: requestId,
+        contentType: 'application/json',
+      ),
+      body: jsonEncode({'version': version, 'action': 'start'}),
+    );
+    if (res.statusCode == 202 || res.statusCode == 200) {
+      return jsonDecode(res.body) as Map<String, dynamic>;
+    }
+    throw _mapError(res, 'uploadFailed');
   }
 
   // 4. Edit - PATCH /v1/drafts/{draftId}
@@ -168,8 +193,7 @@ class DraftApiService {
     String? issueDate,
     List<Map<String, dynamic>> medicines = const [],
   }) async {
-    final Uri uri =
-        Uri.parse('$_base/functions/v1/v1/drafts/$draftId');
+    final Uri uri = Uri.parse('$_base/functions/v1/v1/drafts/$draftId');
     final http.Response res = await http.patch(
       uri,
       headers: await _headers(contentType: 'application/json'),

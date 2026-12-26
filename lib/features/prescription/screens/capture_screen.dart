@@ -34,8 +34,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final PrescriptionProvider provider =
-        context.watch<PrescriptionProvider>();
+    final PrescriptionProvider provider = context.watch<PrescriptionProvider>();
     final AuthProvider p = context.watch<AuthProvider>();
     final String? pendingPath = provider.pendingImagePath;
     final Uint8List? pendingBytes = provider.pendingBytes;
@@ -112,6 +111,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         : () => provider.pickAndCrop(
                               fromCamera: true,
                               context: context,
+                              cropTitle: p.t('crop_prescription'),
                             ),
                     icon: const Icon(Icons.camera_alt_outlined),
                     label: Text(p.t('camera')),
@@ -125,6 +125,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         : () => provider.pickAndCrop(
                               fromCamera: false,
                               context: context,
+                              cropTitle: p.t('crop_prescription'),
                             ),
                     icon: const Icon(Icons.photo_library_outlined),
                     label: Text(p.t('gallery')),
@@ -189,6 +190,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
         return p.t('camera_permission_denied');
       case 'galleryDenied':
         return p.t('gallery_permission_denied');
+      case 'galleryCancelled':
+        return p.t('gallery_cancelled');
       case 'cameraUnavailable':
         return p.t('camera_unavailable');
       case 'cropFailed':
@@ -199,6 +202,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
         return p.t('invalid_file');
       case 'fileTooLarge':
         return p.t('file_too_large');
+      case 'storageFull':
+        return p.t('storage_full');
+      case 'storageFailed':
+      case 'fileUnreadable':
+        return p.t('storage_failed');
       case 'notSignedIn':
         return p.t('not_signed_in');
       case 'notAuthorized':

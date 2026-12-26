@@ -10,6 +10,7 @@ class PrescriptionCropService {
   Future<String?> cropImage({
     required String sourcePath,
     required BuildContext context,
+    required String title,
   }) async {
     try {
       final CroppedFile? cropped = await ImageCropper().cropImage(
@@ -20,7 +21,7 @@ class PrescriptionCropService {
         maxHeight: 2048,
         uiSettings: [
           AndroidUiSettings(
-            toolbarTitle: 'Crop Prescription',
+            toolbarTitle: title,
             toolbarColor: const Color(0xFF0F2A44),
             toolbarWidgetColor: Colors.white,
             activeControlsWidgetColor: const Color(0xFF0E9A8B),
@@ -29,7 +30,7 @@ class PrescriptionCropService {
             hideBottomControls: false,
           ),
           IOSUiSettings(
-            title: 'Crop Prescription',
+            title: title,
             aspectRatioPresets: [
               CropAspectRatioPreset.original,
               CropAspectRatioPreset.square,

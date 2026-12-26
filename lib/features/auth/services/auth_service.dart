@@ -144,6 +144,9 @@ class AuthService {
     return role.trim();
   }
 
+  static String _normalizeBackendRole(Object? role) =>
+      role.toString().trim().toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
+
   Future<String?> requestOtp(String rawPhone) async {
     final phone = normalizePhone(rawPhone);
     if (!isValidIndianPhone(phone)) return 'INVALID_NUMBER';
@@ -234,18 +237,28 @@ class AuthService {
     } else {
       profileMap = map;
     }
-    final userId =
-        (profileMap['userId'] ?? profileMap['id'] ?? profileMap['user_id'] ?? '')
-            .toString();
+    final userId = (profileMap['userId'] ??
+            profileMap['id'] ??
+            profileMap['user_id'] ??
+            '')
+        .toString();
     if (userId.isEmpty) throw Exception('INVALID_PROFILE_RESPONSE');
+    final rawRoles = profileMap['effectiveRoles'] ?? profileMap['roles'];
+    final effectiveRoles = rawRoles is List
+        ? rawRoles
+            .whereType<String>()
+            .map(_normalizeBackendRole)
+            .where((role) => role.isNotEmpty)
+            .toList()
+        : const <String>[];
     return {
       'userId': userId,
       'phone': profileMap['phone'] ?? '',
       'locale': profileMap['locale'] ?? profileMap['language'] ?? 'en',
-      'requestedRole':
-          (profileMap['requestedRole'] ?? profileMap['role'] ?? '').toString(),
-      'effectiveRoles':
-          profileMap['effectiveRoles'] ?? profileMap['roles'] ?? [],
+      'requestedRole': _normalizeBackendRole(
+        profileMap['requestedRole'] ?? profileMap['role'] ?? '',
+      ),
+      'effectiveRoles': effectiveRoles,
       'isApproved': profileMap['isApproved'] ??
           profileMap['approved'] ??
           profileMap['is_approved'] ??
@@ -267,6 +280,7 @@ class AuthService {
         requestedRole != null ? toBackendRole(requestedRole) : null;
     final res = await _client.functions.invoke(
       'updatePreferences',
+      method: HttpMethod.patch,
       headers: headers,
       body: {'userId': userId, 'locale': locale, 'requestedRole': backendRole},
     );

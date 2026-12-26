@@ -58,8 +58,10 @@ class PrescriptionPickerService {
         maxHeight: 2048,
         imageQuality: 85,
       );
-      // Gallery cancel cheste null - UI lo em chupinchakudadhu
-      if (file == null) return null;
+      // Surface cancellation so the capture screen can offer another source.
+      if (file == null) {
+        throw const PickerException('galleryCancelled');
+      }
       await _validate(file);
       return file;
     } on PickerException {

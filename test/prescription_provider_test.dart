@@ -32,6 +32,24 @@ void main() {
       expect(storage.items.single.status, DraftStatus.scanning);
     });
 
+    test('loadDrafts retries a transient upload failure after reconnect',
+        () async {
+      final PrescriptionDraft failed = _draft().copyWith(
+        status: DraftStatus.failed,
+        errorKey: 'uploadFailed',
+      );
+      final _MemoryStorage storage = _MemoryStorage([failed]);
+      final _FakeApi api = _FakeApi();
+      final PrescriptionProvider provider = _provider(storage, api);
+
+      await provider.loadDrafts('user-1');
+
+      expect(api.createCalls, 1);
+      expect(api.uploadCalls, 1);
+      expect(api.ocrStartCalls, 1);
+      expect(provider.drafts.single.status, DraftStatus.scanning);
+    });
+
     test('loadDrafts resumes persisted uploading drafts after restart',
         () async {
       final PrescriptionDraft uploading = _draft(
@@ -45,9 +63,28 @@ void main() {
       await provider.loadDrafts('user-1');
 
       expect(api.createCalls, 0);
-      expect(api.getCalls, 1);
+      expect(api.getCalls, 3);
       expect(api.uploadCalls, 1);
+      expect(api.ocrStartCalls, 1);
       expect(provider.drafts.single.status, DraftStatus.scanning);
+    });
+
+    test('loadDrafts maps completed server OCR to review required', () async {
+      final PrescriptionDraft scanning = _draft(
+        status: DraftStatus.scanning,
+        draftId: 'server-draft',
+      );
+      final _MemoryStorage storage = _MemoryStorage([scanning]);
+      final _FakeApi api = _FakeApi()
+        ..hasUploadedImage = true
+        ..ocrStatus = 'draft_ready';
+      final PrescriptionProvider provider = _provider(storage, api);
+
+      await provider.loadDrafts('user-1');
+
+      expect(api.uploadCalls, 0);
+      expect(api.ocrStartCalls, 0);
+      expect(provider.drafts.single.status, DraftStatus.reviewRequired);
     });
 
     test('concurrent reload does not duplicate a resumed upload', () async {
@@ -445,6 +482,47 @@ void main() {
       expect(loaded.every((d) => d.errorKey == 'imageNotFound'), isTrue);
     });
 
+    test('missing mobile image keeps its draft visible with recovery state',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final Directory tempDir = await Directory.systemTemp.createTemp();
+      final File image = File('${tempDir.path}/prescription.jpg');
+      await image.writeAsBytes([1, 2, 3]);
+      final DraftStorageService storage = DraftStorageService(isWeb: false);
+      final PrescriptionDraft saved = _draft().copyWith(localPath: image.path);
+      await storage.saveDraft(saved);
+      await image.delete();
+
+      final List<PrescriptionDraft> loaded =
+          await storage.loadDraftsForUser('user-1');
+
+      expect(loaded, hasLength(1));
+      expect(loaded.single.status, DraftStatus.failed);
+      expect(loaded.single.errorKey, 'imageNotFound');
+      await tempDir.delete(recursive: true);
+    });
+
+    test('gallery cancellation is surfaced as a retryable picker error',
+        () async {
+      final _FakePicker picker = _FakePicker(
+        galleryError: const PickerException('galleryCancelled'),
+      );
+      final PrescriptionProvider provider = _provider(
+        _MemoryStorage([]),
+        _FakeApi(),
+        picker: picker,
+      );
+      await provider.loadDrafts('user-1');
+
+      await provider.pickAndCrop(
+        fromCamera: false,
+        cropTitle: 'Crop',
+        context: _FakeBuildContext(),
+      );
+
+      expect(provider.lastErrorKey, 'galleryCancelled');
+    });
+
     test('web image quota failure is surfaced as storage full', () async {
       final DraftStorageService storage = DraftStorageService(
         isWeb: true,
@@ -523,6 +601,7 @@ void main() {
 
       await provider.pickAndCrop(
         fromCamera: false,
+        cropTitle: 'Crop',
         context: _FakeBuildContext(),
       );
 
@@ -550,6 +629,7 @@ void main() {
 
       await provider.pickAndCrop(
         fromCamera: false,
+        cropTitle: 'Crop',
         context: _FakeBuildContext(),
       );
 
@@ -575,6 +655,7 @@ void main() {
 
       await provider.pickAndCrop(
         fromCamera: false,
+        cropTitle: 'Crop',
         context: _FakeBuildContext(),
       );
       expect(provider.pendingBytes?.toList(), [1, 2, 3]);
@@ -582,6 +663,7 @@ void main() {
       cropper.error = const CropException('cropFailed');
       await provider.pickAndCrop(
         fromCamera: false,
+        cropTitle: 'Crop',
         context: _FakeBuildContext(),
       );
 
@@ -608,6 +690,7 @@ void main() {
 
       await provider.pickAndCrop(
         fromCamera: false,
+        cropTitle: 'Crop',
         context: _FakeBuildContext(),
       );
 
@@ -638,6 +721,7 @@ void main() {
 
       await provider.pickAndCrop(
         fromCamera: false,
+        cropTitle: 'Crop',
         context: _FakeBuildContext(),
       );
 
@@ -806,16 +890,22 @@ class _FakePicker extends PrescriptionPickerService {
   _FakePicker({
     this.pauseSecondRetrieve = false,
     this.pickedFile,
+    this.galleryError,
   });
 
   final bool pauseSecondRetrieve;
   final XFile? pickedFile;
+  final PickerException? galleryError;
   final Completer<void> secondRetrieveStarted = Completer<void>();
   final Completer<void> releaseSecondRetrieve = Completer<void>();
   int retrieveCalls = 0;
 
   @override
-  Future<XFile?> pickFromGallery() async => pickedFile;
+  Future<XFile?> pickFromGallery() async {
+    final PickerException? error = galleryError;
+    if (error != null) throw error;
+    return pickedFile;
+  }
 
   @override
   Future<XFile?> pickFromCamera() async => pickedFile;
@@ -843,6 +933,7 @@ class _FakeCropper extends PrescriptionCropService {
   Future<String?> cropImage({
     required String sourcePath,
     required BuildContext context,
+    required String title,
   }) async {
     cropCalls++;
     lastSourcePath = sourcePath;
@@ -864,9 +955,11 @@ class _FakeApi extends DraftApiService {
   int createCalls = 0;
   int getCalls = 0;
   int uploadCalls = 0;
+  int ocrStartCalls = 0;
   int confirmCalls = 0;
   List<int>? uploadedBytes;
   bool hasUploadedImage = false;
+  String ocrStatus = 'not_started';
   Completer<void>? createGate;
   Completer<void> createStarted = Completer<void>();
   DraftApiException? reviewError;
@@ -884,12 +977,30 @@ class _FakeApi extends DraftApiService {
   }
 
   @override
-  Future<Map<String, dynamic>> getDraft({required String draftId}) async {
+  Future<Map<String, dynamic>> getDraft({
+    required String draftId,
+    bool includeOcr = false,
+  }) async {
     getCalls++;
     return {
-      'status': hasUploadedImage ? 'scanning' : 'queued',
+      'status': 'draft',
       'version': 1,
+      if (hasUploadedImage) 'image_path': 'user-1/server-draft',
+      if (includeOcr)
+        'ocr': {'status': hasUploadedImage ? ocrStatus : 'not_started'},
     };
+  }
+
+  @override
+  Future<Map<String, dynamic>> startOcr({
+    required String draftId,
+    required int version,
+    required String requestId,
+  }) async {
+    ocrStartCalls++;
+    hasUploadedImage = true;
+    ocrStatus = 'queued';
+    return {'jobId': 'ocr-job'};
   }
 
   @override
@@ -902,6 +1013,7 @@ class _FakeApi extends DraftApiService {
     final DraftApiException? error = uploadError;
     if (error != null) throw error;
     hasUploadedImage = true;
+    ocrStatus = 'not_started';
     return {'status': 'scanning'};
   }
 
@@ -916,6 +1028,7 @@ class _FakeApi extends DraftApiService {
     if (error != null) throw error;
     uploadedBytes = List<int>.of(bytes);
     hasUploadedImage = true;
+    ocrStatus = 'not_started';
     return {'status': 'scanning'};
   }
 
