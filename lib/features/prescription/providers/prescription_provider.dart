@@ -230,6 +230,7 @@ class PrescriptionProvider extends ChangeNotifier {
         return null;
       }
       pendingMimeType = mime;
+      if (!context.mounted) return null;
       final String? cropped = await _cropper.cropImage(
         sourcePath: picked.path,
         context: context,
@@ -242,16 +243,23 @@ class PrescriptionProvider extends ChangeNotifier {
         if (!_isCurrent(generation)) return null;
         pendingFileSize = pendingBytes!.length;
         if (pendingBytes!.isEmpty) {
+          _clearPendingSelection();
           _setError('invalidFile');
           return null;
         }
         if (pendingFileSize > PrescriptionPickerService.maxFileSize) {
+          _clearPendingSelection();
           _setError('fileTooLarge');
           return null;
         }
       } else {
         pendingFileSize = await XFile(pendingImagePath!).length();
         if (!_isCurrent(generation)) return null;
+        if (pendingFileSize > PrescriptionPickerService.maxFileSize) {
+          _clearPendingSelection();
+          _setError('fileTooLarge');
+          return null;
+        }
       }
       notifyListeners();
       return pendingImagePath;
@@ -268,11 +276,15 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   void discardPending() {
+    _clearPendingSelection();
+    notifyListeners();
+  }
+
+  void _clearPendingSelection() {
     pendingImagePath = null;
     pendingFileSize = 0;
     pendingBytes = null;
     pendingMimeType = null;
-    notifyListeners();
   }
 
   Future<PrescriptionDraft?> confirmPending({

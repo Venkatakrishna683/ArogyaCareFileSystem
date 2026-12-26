@@ -151,7 +151,7 @@ class _HomeScreenState extends State<HomeScreen> {
             // ✅ M1-04 - My Prescriptions -> /prescription-queue - Coming Soon kaadhu
             HomeCard(
               title: p.t('my_prescriptions'),
-              subtitle: p.t('upload_desc'),
+              subtitle: p.t('my_prescriptions_desc'),
               icon: Icons.folder,
               color: AppColors.navy,
               onTap: () => context.push('/prescription-queue'),

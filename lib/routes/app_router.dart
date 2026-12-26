@@ -35,9 +35,13 @@ class AppRouter {
     return null;
   }
 
-  static GoRouter getRouter(String startRoute) {
+  static GoRouter getRouter(
+    String startRoute, {
+    Listenable? refreshListenable,
+  }) {
     return GoRouter(
       initialLocation: startRoute,
+      refreshListenable: refreshListenable,
       routes: [
         GoRoute(path: '/language', builder: (c, s) => const LanguageScreen()),
         GoRoute(path: '/login', builder: (c, s) => const LoginScreen()),

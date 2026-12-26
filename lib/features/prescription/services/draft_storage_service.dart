@@ -254,9 +254,4 @@ class DraftStorageService {
     }
   }
 
-  // AC4 - SignOut ayithe ee user drafts ni memory nunchi clear cheyyali
-  // File delete cheyyakudadhu - malli login ayithe resume avvali - AC3
-  Future<void> clearCacheForUser(String userId) async {
-    return;
-  }
 }

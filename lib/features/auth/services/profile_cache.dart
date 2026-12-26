@@ -42,7 +42,7 @@ class SecureProfileCache implements ProfileCache {
 
   @override
   Future<void> write(ProfileModel profile) =>
-      _storage.write(key: _cacheKey, value: jsonEncode(profile.toJson()));
+      _storage.write(key: _cacheKey, value: jsonEncode(profile.toCacheJson()));
 
   @override
   Future<void> clear() => _storage.delete(key: _cacheKey);

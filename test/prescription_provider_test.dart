@@ -178,8 +178,7 @@ void main() {
           _draft(userId: 'user-1', status: DraftStatus.saved);
       final PrescriptionDraft newAccount =
           _draft(userId: 'user-2', status: DraftStatus.saved);
-      final _BlockingStorage storage =
-          _BlockingStorage(oldAccount, newAccount);
+      final _BlockingStorage storage = _BlockingStorage(oldAccount, newAccount);
       final PrescriptionProvider provider = _provider(storage, _FakeApi());
 
       final Future<void> oldLoad = provider.loadDrafts('user-1');
@@ -270,7 +269,8 @@ void main() {
     });
 
     test('web image write failure does not save metadata', () async {
-      final _MemoryStorage storage = _MemoryStorage([])..failWebImageSave = true;
+      final _MemoryStorage storage = _MemoryStorage([])
+        ..failWebImageSave = true;
       final PrescriptionProvider provider =
           _provider(storage, _FakeApi(), isWeb: true);
       await provider.loadDrafts('user-1');
@@ -403,8 +403,7 @@ void main() {
 
     test('web draft metadata and image bytes survive reload', () async {
       SharedPreferences.setMockInitialValues({});
-      final DraftStorageService firstStorage =
-          DraftStorageService(isWeb: true);
+      final DraftStorageService firstStorage = DraftStorageService(isWeb: true);
       final PrescriptionDraft draft = _draft();
       await firstStorage.saveWebImageBytes(
         requestId: draft.requestId,
@@ -412,8 +411,7 @@ void main() {
       );
       await firstStorage.saveDraft(draft);
 
-      final DraftStorageService afterReload =
-          DraftStorageService(isWeb: true);
+      final DraftStorageService afterReload = DraftStorageService(isWeb: true);
       final List<PrescriptionDraft> loaded =
           await afterReload.loadDraftsForUser(draft.userId);
 
@@ -618,6 +616,36 @@ void main() {
       expect(provider.pendingFileSize, 3);
       await tempDir.delete(recursive: true);
     });
+
+    test('mobile picker rejects a cropped image over the size limit', () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp();
+      final File picked = File('${tempDir.path}/picked.jpg');
+      final File cropped = File('${tempDir.path}/cropped.jpg');
+      await picked.writeAsBytes([1, 2]);
+      final RandomAccessFile largeOutput =
+          await cropped.open(mode: FileMode.write);
+      await largeOutput.truncate(5 * 1024 * 1024 + 1);
+      await largeOutput.close();
+
+      final PrescriptionProvider provider = _provider(
+        _MemoryStorage([]),
+        _FakeApi(),
+        isWeb: false,
+        picker: _FakePicker(pickedFile: XFile(picked.path)),
+        cropper: _FakeCropper(result: cropped.path),
+      );
+      await provider.loadDrafts('user-1');
+
+      await provider.pickAndCrop(
+        fromCamera: false,
+        context: _FakeBuildContext(),
+      );
+
+      expect(provider.lastErrorKey, 'fileTooLarge');
+      expect(provider.pendingImagePath, isNull);
+      expect(provider.pendingFileSize, 0);
+      await tempDir.delete(recursive: true);
+    });
   });
 }
 
@@ -683,8 +711,7 @@ class _MemoryStorage extends DraftStorageService {
 
   @override
   Future<void> saveDraft(PrescriptionDraft draft) async {
-    if (failMetadataSave ||
-        saveCalls + 1 == failMetadataSaveOnCall) {
+    if (failMetadataSave || saveCalls + 1 == failMetadataSaveOnCall) {
       throw const StorageException('storageFull');
     }
     saveCalls++;
@@ -826,6 +853,9 @@ class _FakeCropper extends PrescriptionCropService {
 }
 
 class _FakeBuildContext implements BuildContext {
+  @override
+  bool get mounted => true;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

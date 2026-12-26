@@ -143,6 +143,8 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> restoreSession() async {
     final prefs = await SharedPreferences.getInstance();
+    // Remove the legacy plaintext copy; Supabase Auth owns session persistence.
+    await prefs.remove('auth_token');
     final savedLang = prefs.getString('saved_language');
     if (savedLang != null) selectedLanguage = savedLang;
     final savedUserId = prefs.getString('saved_user_id');
@@ -194,7 +196,6 @@ class AuthProvider extends ChangeNotifier {
       await prefs.remove('saved_user_id');
       await prefs.remove('pending_phone');
       await prefs.remove('saved_role');
-      await prefs.remove('auth_token');
       profile = null;
       phone = null;
     }
@@ -308,6 +309,8 @@ class AuthProvider extends ChangeNotifier {
           profile = null;
           final prefs = await SharedPreferences.getInstance();
           await _profileCache.clear();
+          // Keep saved_user_id until requestRole resolves the newly verified
+          // account, so it can detect and clear a previous account's cache.
           await prefs.setString('saved_phone', phone!);
           await prefs.setString('pending_phone', phone!);
         }
@@ -315,6 +318,8 @@ class AuthProvider extends ChangeNotifier {
         profile = null;
         final prefs = await SharedPreferences.getInstance();
         await _profileCache.clear();
+        // Keep saved_user_id until requestRole resolves the newly verified
+        // account, so it can detect and clear a previous account's cache.
         await prefs.setString('saved_phone', phone!);
         await prefs.setString('pending_phone', phone!);
       }
@@ -422,7 +427,6 @@ class AuthProvider extends ChangeNotifier {
     await prefs.remove('saved_user_id');
     await prefs.remove('pending_phone');
     await prefs.remove('saved_role');
-    await prefs.remove('auth_token');
     await _profileCache.clear();
     await prefs.setString('saved_language', lang);
     profile = null;

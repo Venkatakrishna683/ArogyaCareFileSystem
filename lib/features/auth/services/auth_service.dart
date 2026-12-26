@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthTokenSession {
@@ -25,28 +24,6 @@ class AuthTokenSession {
 class AuthService {
   SupabaseClient get _client => Supabase.instance.client;
 
-  static String? authToken;
-
-  static Future<void> saveToken(String token) async {
-    authToken = null;
-    final prefs = await SharedPreferences.getInstance();
-    final bool saved = await prefs.setString('auth_token', token);
-    if (!saved) throw StateError('Could not persist Supabase access token');
-    authToken = token;
-  }
-
-  static Future<void> loadToken() async {
-    if (authToken != null && authToken!.isNotEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
-    authToken = prefs.getString('auth_token');
-  }
-
-  static Future<void> clearToken() async {
-    authToken = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('auth_token');
-  }
-
   static Future<String?> ensureToken() async {
     try {
       final auth = Supabase.instance.client.auth;
@@ -56,21 +33,10 @@ class AuthService {
           final AuthResponse response = await auth.refreshSession();
           return _tokenSession(response.session);
         },
-        signInAnonymously: () async {
-          final AuthResponse response = await auth.signInAnonymously();
-          return _tokenSession(response.session);
-        },
-        persistToken: saveToken,
-        clearToken: clearToken,
         now: DateTime.now,
       );
     } catch (e) {
       debugPrint('ensureToken failed: $e');
-      try {
-        await clearToken();
-      } catch (clearError) {
-        debugPrint('Could not clear invalid persisted token: $clearError');
-      }
       return null;
     }
   }
@@ -79,17 +45,11 @@ class AuthService {
   static Future<String?> ensureTokenForTesting({
     required Future<AuthTokenSession?> Function() currentSession,
     required Future<AuthTokenSession?> Function() refreshSession,
-    required Future<AuthTokenSession?> Function() signInAnonymously,
-    required Future<void> Function(String token) persistToken,
-    required Future<void> Function() clearToken,
     required DateTime Function() now,
   }) {
     return _ensureToken(
       currentSession: currentSession,
       refreshSession: refreshSession,
-      signInAnonymously: signInAnonymously,
-      persistToken: persistToken,
-      clearToken: clearToken,
       now: now,
     );
   }
@@ -106,60 +66,23 @@ class AuthService {
   static Future<String?> _ensureToken({
     required Future<AuthTokenSession?> Function() currentSession,
     required Future<AuthTokenSession?> Function() refreshSession,
-    required Future<AuthTokenSession?> Function() signInAnonymously,
-    required Future<void> Function(String token) persistToken,
-    required Future<void> Function() clearToken,
     required DateTime Function() now,
   }) async {
     final AuthTokenSession? current = await currentSession();
     if (current != null && current.accessToken.isNotEmpty) {
-      if (!current.needsRefresh(now())) {
-        return _persistValidToken(
-          current.accessToken,
-          persistToken,
-          clearToken,
-        );
-      }
+      if (!current.needsRefresh(now())) return current.accessToken;
       final AuthTokenSession? refreshed = await _tryGetSession(refreshSession);
       if (_isUsable(refreshed, now())) {
-        final String token = refreshed!.accessToken;
-        return _persistValidToken(token, persistToken, clearToken);
+        return refreshed!.accessToken;
       }
-      await clearToken();
       return null;
     }
 
     final AuthTokenSession? refreshed = await _tryGetSession(refreshSession);
     if (_isUsable(refreshed, now())) {
-      final String token = refreshed!.accessToken;
-      return _persistValidToken(token, persistToken, clearToken);
+      return refreshed!.accessToken;
     }
-    await clearToken();
-
-    final AuthTokenSession? anonymous =
-        await _tryGetSession(signInAnonymously);
-    if (!_isUsable(anonymous, now())) return null;
-    final String token = anonymous!.accessToken;
-    return _persistValidToken(token, persistToken, clearToken);
-  }
-
-  static Future<String?> _persistValidToken(
-    String token,
-    Future<void> Function(String token) persistToken,
-    Future<void> Function() clearToken,
-  ) async {
-    try {
-      await persistToken(token);
-      return token;
-    } catch (e) {
-      debugPrint('Could not persist valid Supabase access token: $e');
-      try {
-        await clearToken();
-      } catch (clearError) {
-        debugPrint('Could not clear stale persisted token: $clearError');
-      }
-      return token;
-    }
+    return null;
   }
 
   static Future<AuthTokenSession?> _tryGetSession(
@@ -262,9 +185,12 @@ class AuthService {
       if (map['message'] != null) throw Exception(map['message'].toString());
       throw Exception('WRONG_CODE');
     }
-    final backendToken = (map['access_token'] as String? ?? '').trim();
-    if (backendToken.isNotEmpty) {
-      await saveToken(backendToken);
+    final String refreshToken = (map['refresh_token'] as String? ?? '').trim();
+    if (refreshToken.isEmpty) throw Exception('NOT_SIGNED_IN');
+    try {
+      await _client.auth.setSession(refreshToken);
+    } catch (_) {
+      throw Exception('NOT_SIGNED_IN');
     }
     final token = await _ensureSupabaseSession();
     final hasSession = token != null && token.isNotEmpty;
@@ -357,7 +283,6 @@ class AuthService {
   Future<bool> signOut(String? userId) async {
     try {
       await _client.auth.signOut();
-      await clearToken();
       return true;
     } catch (e) {
       debugPrint('signOut failed: $e');

@@ -48,6 +48,16 @@ class ProfileModel {
         'sessionRevoked': sessionRevoked,
       };
 
+  Map<String, dynamic> toCacheJson() => {
+        'userId': userId,
+        'phone': phone,
+        'locale': locale,
+        'requested_role': requestedRole,
+        'effectiveRoles': effectiveRoles,
+        'isApproved': isApproved,
+        'sessionRevoked': sessionRevoked,
+      };
+
   static ProfileModel? fromCacheJson(Map<String, dynamic> json) {
     final userId = json['userId'];
     final phone = json['phone'];
@@ -63,7 +73,6 @@ class ProfileModel {
         locale is! String ||
         locale.trim().isEmpty ||
         requestedRole is! String ||
-        requestedRole.trim().isEmpty ||
         effectiveRoles is! List ||
         effectiveRoles.any((role) => role is! String) ||
         isApproved is! bool ||

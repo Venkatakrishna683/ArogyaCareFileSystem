@@ -115,7 +115,10 @@ class _ArogyaCareFileSystemAppState extends State<ArogyaCareFileSystemApp>
         title: 'ArogyaFile',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
-        routerConfig: AppRouter.getRouter(widget.startRoute),
+        routerConfig: AppRouter.getRouter(
+          widget.startRoute,
+          refreshListenable: widget.auth,
+        ),
       ),
     );
   }
