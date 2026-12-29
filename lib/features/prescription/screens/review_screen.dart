@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/prescription_draft.dart';
 import '../providers/prescription_provider.dart';
+import '../services/prescription_localization.dart';
 import '../widgets/prescription_draft_image.dart';
 
 class ReviewScreen extends StatefulWidget {
@@ -17,6 +18,7 @@ class ReviewScreen extends StatefulWidget {
 
 class _ReviewScreenState extends State<ReviewScreen> {
   bool _isBusy = false;
+  bool _reviewed = false;
   String? _errorKey;
 
   PrescriptionDraft get _draft => widget.draft;
@@ -50,12 +52,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
   @override
   Widget build(BuildContext context) {
     final AuthProvider p = context.watch<AuthProvider>();
-    final PrescriptionProvider provider =
-        context.watch<PrescriptionProvider>();
+    final PrescriptionProvider provider = context.watch<PrescriptionProvider>();
     final int draftIndex = provider.drafts.indexWhere(
       (draft) =>
-          draft.userId == _draft.userId &&
-          draft.requestId == _draft.requestId,
+          draft.userId == _draft.userId && draft.requestId == _draft.requestId,
     );
     if (p.profile?.userId != _draft.userId || draftIndex < 0) {
       return Scaffold(
@@ -69,9 +69,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     }
     final PrescriptionDraft current = provider.drafts[draftIndex];
     final bool canReview =
-        current.status == DraftStatus.reviewRequired ||
-            current.status == DraftStatus.scanning;
-    final bool canConfirm = current.status == DraftStatus.reviewRequired;
+        current.status == DraftStatus.reviewRequired && !_reviewed;
+    final bool canConfirm =
+        current.status == DraftStatus.reviewRequired && _reviewed;
     return Scaffold(
       appBar: AppBar(
         title: Text(p.t('review_prescription')),
@@ -98,10 +98,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                '${p.t('status_label')}: ${current.status.name}',
+                '${p.t('status_label')}: ${p.t(current.status.localizationKey)}',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),
+            if (current.status == DraftStatus.saved) ...[
+              const SizedBox(height: 12),
+              Text(
+                p.t('prescription_confirmed'),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ],
             if (_errorKey != null) ...[
               const SizedBox(height: 12),
               Container(
@@ -111,7 +119,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  p.t(_errorKey!),
+                  p.t(PrescriptionLocalization.errorKey(_errorKey!)),
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onErrorContainer,
                   ),
@@ -143,7 +151,17 @@ class _ReviewScreenState extends State<ReviewScreen> {
               onPressed: _isBusy ? null : () => Navigator.of(context).pop(),
               child: Text(p.t('cancel')),
             ),
-            if (!canConfirm)
+            if (current.status == DraftStatus.scanning)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  p.t('waiting_for_scan'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              )
+            else if (!canConfirm &&
+                current.status == DraftStatus.reviewRequired)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
@@ -170,7 +188,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
     });
     final bool ok = await provider.reviewDraft(draft);
     if (!mounted) return;
-    setState(() => _isBusy = false);
+    setState(() {
+      _isBusy = false;
+      if (ok) _reviewed = true;
+    });
     if (!ok) {
       setState(
           () => _errorKey = provider.lastErrorKey ?? 'something_went_wrong');

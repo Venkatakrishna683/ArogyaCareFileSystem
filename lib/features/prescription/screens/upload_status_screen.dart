@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'review_screen.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../models/prescription_draft.dart';
 import '../providers/prescription_provider.dart';
 import 'capture_screen.dart';
 import 'draft_status_card.dart';
@@ -31,8 +32,7 @@ class _UploadStatusScreenState extends State<UploadStatusScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final PrescriptionProvider provider =
-        context.watch<PrescriptionProvider>();
+    final PrescriptionProvider provider = context.watch<PrescriptionProvider>();
     final AuthProvider p = context.watch<AuthProvider>();
     final drafts = provider.drafts;
 
@@ -53,7 +53,7 @@ class _UploadStatusScreenState extends State<UploadStatusScreen> {
                   const SizedBox(height: 16),
                   Center(
                     child: Text(
-                      p.t('no_prescriptions_yet'),
+                      p.t('no_prescriptions'),
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -71,7 +71,7 @@ class _UploadStatusScreenState extends State<UploadStatusScreen> {
                 itemCount: drafts.length,
                 separatorBuilder: (context, index) => const SizedBox(height: 8),
                 itemBuilder: (context, index) {
-                  final draft = drafts[index];
+                  final PrescriptionDraft draft = drafts[index];
                   return DraftStatusCard(
                     draft: draft,
                     onRetry: () => provider.retryDraft(draft),
@@ -108,7 +108,7 @@ class _UploadStatusScreenState extends State<UploadStatusScreen> {
     BuildContext context,
     PrescriptionProvider provider,
     AuthProvider p,
-    dynamic draft,
+    PrescriptionDraft draft,
   ) async {
     final bool? ok = await showDialog<bool>(
       context: context,

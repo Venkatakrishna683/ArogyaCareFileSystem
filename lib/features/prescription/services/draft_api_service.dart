@@ -4,6 +4,7 @@
 // Auth: Bearer Supabase JWT from the persisted Supabase session.
 
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -18,13 +19,27 @@ class DraftApiException implements Exception {
 }
 
 class DraftApiService {
+  static const Duration _requestTimeout = Duration(seconds: 30);
+
+  Future<http.Response> _request(
+    Future<http.Response> Function() send,
+  ) async {
+    try {
+      return await send().timeout(_requestTimeout);
+    } on SocketException {
+      throw const DraftApiException('networkError');
+    } on TimeoutException {
+      throw const DraftApiException('networkError');
+    } on http.ClientException {
+      throw const DraftApiException('networkError');
+    }
+  }
+
   String get _base {
     const String url = SupabaseConfig.url;
     return url.replaceAll(RegExp(r'/$'), '');
   }
 
-  // ✅ FIX - BIGGEST FIX - Token source okkate - AuthService.ensureToken()
-  // Mundhu: currentSession matrame chusthundhi - Restart ayaka null -> notSignedIn
   // Uses the current Supabase session or refreshes it; it does not create a session.
   // The backend authorizes draft operations against the authenticated session.
   Future<String> _token() async {
@@ -33,7 +48,6 @@ class DraftApiService {
     throw const DraftApiException('notSignedIn', 401);
   }
 
-  // ✅ FIX - _headers kuda async ayindhi - token kosam wait cheyyali
   Future<Map<String, String>> _headers({
     String? idempotencyKey,
     String? contentType,
@@ -96,14 +110,14 @@ class DraftApiService {
     final Uri uri = Uri.parse(
       '$_base/functions/v1/v1/patients/$patientId/drafts',
     );
-    final http.Response res = await http.post(
-      uri,
-      headers: await _headers(
-        idempotencyKey: requestId,
-        contentType: 'application/json',
-      ),
-      body: jsonEncode({}),
-    );
+    final http.Response res = await _request(() async => http.post(
+          uri,
+          headers: await _headers(
+            idempotencyKey: requestId,
+            contentType: 'application/json',
+          ),
+          body: jsonEncode({}),
+        ));
     if (res.statusCode == 201 || res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
@@ -132,11 +146,11 @@ class DraftApiService {
     required String mimeType,
   }) async {
     final Uri uri = Uri.parse('$_base/functions/v1/v1/drafts/$draftId/image');
-    final http.Response res = await http.put(
-      uri,
-      headers: await _headers(contentType: mimeType),
-      body: bytes,
-    );
+    final http.Response res = await _request(() async => http.put(
+          uri,
+          headers: await _headers(contentType: mimeType),
+          body: bytes,
+        ));
     if (res.statusCode == 201 || res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
@@ -152,10 +166,10 @@ class DraftApiService {
       '$_base/functions/v1/v1/drafts/$draftId'
       '${includeOcr ? '?include=ocr' : ''}',
     );
-    final http.Response res = await http.get(
-      uri,
-      headers: await _headers(),
-    );
+    final http.Response res = await _request(() async => http.get(
+          uri,
+          headers: await _headers(),
+        ));
     if (res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
@@ -163,21 +177,22 @@ class DraftApiService {
   }
 
   // 3b. Start OCR - POST /v1/drafts/{draftId}/ocr
-  // Uses the existing draft request idempotency key and backend contract.
+  // TODO(M1-03): Confirm whether Idempotency-Key must be unique per operation.
+  // Keep requestId stable as the draft primary key and preserve retry behavior.
   Future<Map<String, dynamic>> startOcr({
     required String draftId,
     required int version,
     required String requestId,
   }) async {
     final Uri uri = Uri.parse('$_base/functions/v1/v1/drafts/$draftId/ocr');
-    final http.Response res = await http.post(
-      uri,
-      headers: await _headers(
-        idempotencyKey: requestId,
-        contentType: 'application/json',
-      ),
-      body: jsonEncode({'version': version, 'action': 'start'}),
-    );
+    final http.Response res = await _request(() async => http.post(
+          uri,
+          headers: await _headers(
+            idempotencyKey: requestId,
+            contentType: 'application/json',
+          ),
+          body: jsonEncode({'version': version, 'action': 'start'}),
+        ));
     if (res.statusCode == 202 || res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
@@ -194,17 +209,17 @@ class DraftApiService {
     List<Map<String, dynamic>> medicines = const [],
   }) async {
     final Uri uri = Uri.parse('$_base/functions/v1/v1/drafts/$draftId');
-    final http.Response res = await http.patch(
-      uri,
-      headers: await _headers(contentType: 'application/json'),
-      body: jsonEncode({
-        'version': version,
-        'doctor_name': doctorName,
-        'hospital_name': hospitalName,
-        'issue_date': issueDate,
-        'medicines': medicines,
-      }),
-    );
+    final http.Response res = await _request(() async => http.patch(
+          uri,
+          headers: await _headers(contentType: 'application/json'),
+          body: jsonEncode({
+            'version': version,
+            'doctor_name': doctorName,
+            'hospital_name': hospitalName,
+            'issue_date': issueDate,
+            'medicines': medicines,
+          }),
+        ));
     if (res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
@@ -219,11 +234,11 @@ class DraftApiService {
     final Uri uri = Uri.parse(
       '$_base/functions/v1/v1/drafts/$draftId/review',
     );
-    final http.Response res = await http.post(
-      uri,
-      headers: await _headers(contentType: 'application/json'),
-      body: jsonEncode({'version': version}),
-    );
+    final http.Response res = await _request(() async => http.post(
+          uri,
+          headers: await _headers(contentType: 'application/json'),
+          body: jsonEncode({'version': version}),
+        ));
     if (res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
@@ -240,14 +255,14 @@ class DraftApiService {
     final Uri uri = Uri.parse(
       '$_base/functions/v1/v1/drafts/$draftId/confirm',
     );
-    final http.Response res = await http.post(
-      uri,
-      headers: await _headers(
-        idempotencyKey: requestId,
-        contentType: 'application/json',
-      ),
-      body: jsonEncode({'version': version}),
-    );
+    final http.Response res = await _request(() async => http.post(
+          uri,
+          headers: await _headers(
+            idempotencyKey: requestId,
+            contentType: 'application/json',
+          ),
+          body: jsonEncode({'version': version}),
+        ));
     if (res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }

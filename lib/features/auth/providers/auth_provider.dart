@@ -117,6 +117,7 @@ class AuthProvider extends ChangeNotifier {
     if (raw.contains('UNAUTHORIZED') || raw.contains('INVALID_TOKEN')) {
       return t('token_missing');
     }
+    if (raw.contains('NOT_SIGNED_IN')) return t('token_missing');
     if (raw.contains('ANONYMOUS_DISABLED') ||
         raw.contains('anonymous_provider_disabled')) {
       return t('token_missing');
@@ -350,8 +351,8 @@ class AuthProvider extends ChangeNotifier {
           profile = _buildProfile(freshProfile, phone ?? '');
           if (profile != null) {
             phone = profile!.phone;
-            if (previousUserId != null &&
-                previousUserId != profile!.userId) {
+            if (previousUserId != null && previousUserId != profile!.userId) {
+              await _clearPrescriptionState();
               await _profileCache.clear();
             }
             await _profileCache.write(profile!);

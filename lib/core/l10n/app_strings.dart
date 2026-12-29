@@ -113,6 +113,8 @@ class AppStrings {
       'queued_for_upload': 'Queued for upload',
       'uploading': 'Uploading...',
       'scanning_prescription': 'Scanning prescription...',
+      'waiting_for_scan':
+          'Scanning is in progress. Review will be available when it finishes.',
       'review_required': 'Review required',
       'saved_status': 'Saved',
       'upload_failed': 'Upload failed',
@@ -132,6 +134,8 @@ class AppStrings {
       'crop_failed': 'Could not crop the image. Please try again.',
       'picker_failed': 'Could not pick the image. Please try again.',
       'something_went_wrong': 'Something went wrong. Please try again.',
+      'network_error':
+          'Network request failed. Check your connection and try again.',
       'image_already_uploaded': 'This image is already uploaded.',
       'review_required_first': 'Please review the draft before confirming.',
       'image_required': 'Please upload a valid image first.',
@@ -146,13 +150,11 @@ class AppStrings {
       'not_authorized': 'You are not authorized for this draft.',
       'draft_not_found': 'Draft not found.',
       'not_signed_in': 'Please sign in again.',
-      // ✅ FIX - CaptureScreen lo vaduthunnam - mundhu levu
       'draft_queued': 'Draft saved to queue',
       'draft_queued_retry': 'Draft saved - upload failed, retry from queue',
       'draft_create_failed': 'Could not create draft. Please try again.',
       'review_failed': 'Could not mark as reviewed. Please try again.',
       'confirm_failed': 'Could not confirm prescription. Please try again.',
-      // ✅ FIX - ReviewScreen lo vaduthunnam - mundhu levu - ivvi lekapothe key ne kanipisthundhi
       'review_prescription': 'Review Prescription',
       'review_hint': 'Check the prescription details before confirming.',
       'status_label': 'Status',
@@ -273,6 +275,7 @@ class AppStrings {
       'queued_for_upload': 'अपलोड के लिए कतार में है',
       'uploading': 'अपलोड हो रहा है...',
       'scanning_prescription': 'प्रिस्क्रिप्शन स्कैन हो रहा है...',
+      'waiting_for_scan': 'स्कैन जारी है। पूरा होने पर समीक्षा कर सकेंगे।',
       'review_required': 'समीक्षा आवश्यक है',
       'saved_status': 'सहेजा गया',
       'upload_failed': 'अपलोड विफल हुआ',
@@ -286,21 +289,29 @@ class AppStrings {
           'कैमरा अनुमति नहीं मिली। कृपया कैमरा अनुमति दें और पुनः प्रयास करें।',
       'gallery_permission_denied':
           'गैलरी अनुमति नहीं मिली। कृपया फोटो अनुमति दें और पुनः प्रयास करें।',
+      'gallery_cancelled':
+          'कोई फोटो नहीं चुना गया। फिर कोशिश करें या कैमरा चुनें।',
       'camera_unavailable': 'इस डिवाइस में कैमरा उपलब्ध नहीं है।',
       'crop_failed': 'फोटो क्रॉप नहीं हो पाया। कृपया पुनः प्रयास करें।',
       'picker_failed': 'फोटो नहीं चुना जा सका। कृपया पुनः प्रयास करें।',
       'something_went_wrong': 'कुछ गलत हो गया। कृपया पुनः प्रयास करें।',
+      'network_error':
+          'नेटवर्क अनुरोध विफल हुआ। कनेक्शन जांचें और फिर प्रयास करें।',
       'image_already_uploaded': 'यह फोटो पहले से अपलोड है।',
       'review_required_first':
           'पुष्टि करने से पहले कृपया ड्राफ्ट की समीक्षा करें।',
       'image_required': 'कृपया पहले एक मान्य फोटो अपलोड करें।',
+      'image_not_found':
+          'सहेजी गई फोटो उपलब्ध नहीं है। ड्राफ्ट हटाएं और फिर से फोटो लें।',
+      'storage_full': 'डिवाइस में जगह नहीं है। जगह खाली करके फिर प्रयास करें।',
+      'storage_failed':
+          'फोटो पढ़ या सहेज नहीं पाए। फिर से चुनें या जगह खाली करें।',
       'idempotency_conflict': 'यह अपलोड पहले से प्रोसेस हो चुका है।',
       'file_too_large': 'फाइल बहुत बड़ी है। अधिकतम 5 MB।',
       'invalid_file': 'अमान्य फाइल। कृपया JPG या PNG उपयोग करें।',
       'not_authorized': 'आप इस ड्राफ्ट के लिए अधिकृत नहीं हैं।',
       'draft_not_found': 'ड्राफ्ट नहीं मिला।',
       'not_signed_in': 'कृपया फिर से साइन इन करें।',
-      // ✅ FIX
       'draft_queued': 'ड्राफ्ट कतार में सेव हो गया',
       'draft_queued_retry':
           'ड्राफ्ट सेव हो गया - अपलोड विफल हुआ, कतार से पुनः प्रयास करें',
@@ -309,7 +320,6 @@ class AppStrings {
           'समीक्षा के रूप में चिह्नित नहीं हो पाया। कृपया पुनः प्रयास करें।',
       'confirm_failed':
           'प्रिस्क्रिप्शन की पुष्टि नहीं हो पाई। कृपया पुनः प्रयास करें।',
-      // ✅ FIX - ReviewScreen
       'review_prescription': 'प्रिस्क्रिप्शन की समीक्षा करें',
       'review_hint': 'पुष्टि करने से पहले प्रिस्क्रिप्शन विवरण जांचें।',
       'status_label': 'स्थिति',
@@ -432,6 +442,8 @@ class AppStrings {
       'queued_for_upload': 'అప్లోడ్ కోసం క్యూలో ఉంది',
       'uploading': 'అప్లోడ్ అవుతోంది...',
       'scanning_prescription': 'ప్రిస్క్రిప్షన్ స్కాన్ అవుతోంది...',
+      'waiting_for_scan':
+          'స్కానింగ్ జరుగుతోంది. పూర్తయ్యాక సమీక్ష అందుబాటులో ఉంటుంది.',
       'review_required': 'రివ్యూ అవసరం',
       'saved_status': 'సేవ్ అయ్యింది',
       'upload_failed': 'అప్లోడ్ ఫెయిల్ అయ్యింది',
@@ -446,20 +458,29 @@ class AppStrings {
           'కెమెరా అనుమతి లేదు. కెమెరా అనుమతిని ఇచ్చి మళ్లీ ప్రయత్నించండి.',
       'gallery_permission_denied':
           'గ్యాలరీ అనుమతి లేదు. ఫోటో అనుమతిని ఇచ్చి మళ్లీ ప్రయత్నించండి.',
+      'gallery_cancelled':
+          'ఫోటో ఎంచుకోలేదు. మళ్లీ ప్రయత్నించండి లేదా కెమెరాను ఎంచుకోండి.',
       'camera_unavailable': 'ఈ పరికరంలో కెమెరా అందుబాటులో లేదు.',
       'crop_failed': 'చిత్రాన్ని క్రాప్ చేయలేకపోయాం. మళ్లీ ప్రయత్నించండి.',
       'picker_failed': 'చిత్రాన్ని ఎంచుకోలేకపోయాం. మళ్లీ ప్రయత్నించండి.',
       'something_went_wrong': 'ఏదో తప్పు జరిగింది. మళ్లీ ప్రయత్నించండి.',
+      'network_error':
+          'నెట్‌వర్క్ అభ్యర్థన విఫలమైంది. కనెక్షన్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.',
       'image_already_uploaded': 'ఈ ఫోటో ఇప్పటికే అప్‌లోడ్ చేయబడింది.',
       'review_required_first': 'నిర్ధారించే ముందు డ్రాఫ్ట్‌ను సమీక్షించండి.',
       'image_required': 'ముందుగా చెల్లుబాటు అయ్యే చిత్రాన్ని అప్‌లోడ్ చేయండి.',
+      'image_not_found':
+          'సేవ్ చేసిన ఫోటో అందుబాటులో లేదు. డ్రాఫ్ట్ తొలగించి మళ్లీ ఫోటో తీయండి.',
+      'storage_full':
+          'పరికర నిల్వ నిండింది. స్థలం ఖాళీ చేసి మళ్లీ ప్రయత్నించండి.',
+      'storage_failed':
+          'ఫోటోను చదవడం లేదా సేవ్ చేయడం సాధ్యపడలేదు. మళ్లీ ఎంచుకోండి లేదా స్థలం ఖాళీ చేయండి.',
       'idempotency_conflict': 'ఈ అప్‌లోడ్ ఇప్పటికే ప్రాసెస్ చేయబడింది.',
       'file_too_large': 'ఫైల్ చాలా పెద్దది. గరిష్ఠ పరిమాణం 5 MB.',
       'invalid_file': 'చెల్లని ఫైల్. JPG లేదా PNG ఉపయోగించండి.',
       'not_authorized': 'ఈ డ్రాఫ్ట్‌ను చూడటానికి మీకు అనుమతి లేదు.',
       'draft_not_found': 'డ్రాఫ్ట్ కనుగొనబడలేదు.',
       'not_signed_in': 'దయచేసి మళ్లీ సైన్ ఇన్ చేయండి.',
-      // ✅ FIX
       'draft_queued': 'డ్రాఫ్ట్ క్యూలో సేవ్ చేయబడింది',
       'draft_queued_retry':
           'డ్రాఫ్ట్ సేవ్ అయింది, అప్‌లోడ్ విఫలమైంది. క్యూలో మళ్లీ ప్రయత్నించండి',
@@ -467,7 +488,6 @@ class AppStrings {
       'review_failed': 'సమీక్షగా గుర్తించలేకపోయాం. మళ్లీ ప్రయత్నించండి.',
       'confirm_failed':
           'ప్రిస్క్రిప్షన్‌ను నిర్ధారించలేకపోయాం. మళ్లీ ప్రయత్నించండి.',
-      // ✅ FIX - ReviewScreen
       'review_prescription': 'ప్రిస్క్రిప్షన్‌ను సమీక్షించండి',
       'review_hint': 'నిర్ధారించే ముందు ప్రిస్క్రిప్షన్ వివరాలను పరిశీలించండి.',
       'status_label': 'స్థితి',
@@ -590,6 +610,8 @@ class AppStrings {
       'queued_for_upload': 'ಅಪ್ಲೋಡ್ಗಾಗಿ ಕ್ಯೂನಲ್ಲಿದೆ',
       'uploading': 'ಅಪ್ಲೋಡ್ ಆಗುತ್ತಿದೆ...',
       'scanning_prescription': 'ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್ ಸ್ಕ್ಯಾನ್ ಆಗುತ್ತಿದೆ...',
+      'waiting_for_scan':
+          'ಸ್ಕ್ಯಾನಿಂಗ್ ನಡೆಯುತ್ತಿದೆ. ಪೂರ್ಣವಾದ ನಂತರ ಪರಿಶೀಲನೆ ಲಭ್ಯವಾಗುತ್ತದೆ.',
       'review_required': 'ಪರಿಶೀಲನೆ ಅಗತ್ಯವಿದೆ',
       'saved_status': 'ಉಳಿಸಲಾಗಿದೆ',
       'upload_failed': 'ಅಪ್ಲೋಡ್ ವಿಫಲವಾಗಿದೆ',
@@ -604,27 +626,35 @@ class AppStrings {
           'ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ಇಲ್ಲ. ಅನುಮತಿ ನೀಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
       'gallery_permission_denied':
           'ಗ್ಯಾಲರಿ ಅನುಮತಿ ಇಲ್ಲ. ಫೋಟೋ ಅನುಮತಿ ನೀಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+      'gallery_cancelled':
+          'ಯಾವುದೇ ಫೋಟೋ ಆಯ್ಕೆ ಮಾಡಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಕ್ಯಾಮೆರಾ ಆಯ್ಕೆಮಾಡಿ.',
       'camera_unavailable': 'ಈ ಸಾಧನದಲ್ಲಿ ಕ್ಯಾಮೆರಾ ಲಭ್ಯವಿಲ್ಲ.',
       'crop_failed': 'ಫೋಟೋವನ್ನು ಕತ್ತರಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
       'picker_failed': 'ಫೋಟೋ ಆಯ್ಕೆ ಮಾಡಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
       'something_went_wrong': 'ಏನೋ ತಪ್ಪಾಗಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+      'network_error':
+          'ನೆಟ್‌ವರ್ಕ್ ವಿನಂತಿ ವಿಫಲವಾಗಿದೆ. ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
       'image_already_uploaded': 'ಈ ಫೋಟೋವನ್ನು ಈಗಾಗಲೇ ಅಪ್‌ಲೋಡ್ ಮಾಡಲಾಗಿದೆ.',
       'review_required_first': 'ದೃಢೀಕರಿಸುವ ಮೊದಲು ಡ್ರಾಫ್ಟ್ ಪರಿಶೀಲಿಸಿ.',
       'image_required': 'ಮೊದಲು ಮಾನ್ಯವಾದ ಫೋಟೋ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.',
+      'image_not_found':
+          'ಉಳಿಸಿದ ಫೋಟೋ ಲಭ್ಯವಿಲ್ಲ. ಡ್ರಾಫ್ಟ್ ಅಳಿಸಿ ಮತ್ತೆ ಫೋಟೋ ತೆಗೆಯಿರಿ.',
+      'storage_full':
+          'ಸಾಧನದ ಸಂಗ್ರಹಣೆ ತುಂಬಿದೆ. ಸ್ಥಳ ಖಾಲಿ ಮಾಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+      'storage_failed':
+          'ಫೋಟೋ ಓದಲು ಅಥವಾ ಉಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಆಯ್ಕೆಮಾಡಿ ಅಥವಾ ಸ್ಥಳ ಖಾಲಿ ಮಾಡಿ.',
       'idempotency_conflict': 'ಈ ಅಪ್‌ಲೋಡ್ ಅನ್ನು ಈಗಾಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗಿದೆ.',
       'file_too_large': 'ಫೈಲ್ ತುಂಬಾ ದೊಡ್ಡದಾಗಿದೆ. ಗರಿಷ್ಠ 5 MB.',
       'invalid_file': 'ಅಮಾನ್ಯ ಫೈಲ್. JPG ಅಥವಾ PNG ಬಳಸಿ.',
       'not_authorized': 'ಈ ಡ್ರಾಫ್ಟ್‌ಗೆ ನಿಮಗೆ ಅನುಮತಿ ಇಲ್ಲ.',
       'draft_not_found': 'ಡ್ರಾಫ್ಟ್ ಕಂಡುಬಂದಿಲ್ಲ.',
       'not_signed_in': 'ದಯವಿಟ್ಟು ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಿ.',
-      // ✅ FIX
       'draft_queued': 'ಡ್ರಾಫ್ಟ್ ಕ್ಯೂನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ',
       'draft_queued_retry':
           'ಡ್ರಾಫ್ಟ್ ಉಳಿಸಲಾಗಿದೆ, ಅಪ್‌ಲೋಡ್ ವಿಫಲವಾಗಿದೆ. ಕ್ಯೂನಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ',
       'draft_create_failed': 'ಡ್ರಾಫ್ಟ್ ರಚಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
       'review_failed': 'ಪರಿಶೀಲಿಸಲಾಗಿದೆ ಎಂದು ಗುರುತಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
       'confirm_failed': 'ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್ ದೃಢೀಕರಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
-      // ✅ FIX - ReviewScreen
       'review_prescription': 'ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್ ಪರಿಶೀಲಿಸಿ',
       'review_hint': 'ದೃಢೀಕರಿಸುವ ಮೊದಲು ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್ ವಿವರಗಳನ್ನು ಪರಿಶೀಲಿಸಿ.',
       'status_label': 'ಸ್ಥಿತಿ',

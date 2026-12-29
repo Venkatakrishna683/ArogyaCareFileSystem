@@ -28,14 +28,15 @@ class DraftStorageService {
 
   static const String _keyPrefix = 'm1_04_drafts_';
 
-  // ✅ FIX - Provider tho ade key vadali, lekapothe bytes dorakavu
   static const String _webImagePrefix = 'web_image_';
 
   final bool _isWeb;
   final Future<bool> Function(String key, String value)? _writeString;
 
   String _keyForUser(String userId) => '$_keyPrefix$userId';
-  String _webImageKey(String requestId) => '$_webImagePrefix$requestId';
+  String _webImageKey(String requestId, String? userId) => userId == null
+      ? '$_webImagePrefix$requestId'
+      : '$_webImagePrefix${userId}_$requestId';
 
   Future<bool> _setString(String key, String value) async {
     final Future<bool> Function(String key, String value)? write = _writeString;
@@ -66,19 +67,25 @@ class DraftStorageService {
     return dir;
   }
 
-  // ✅ FIX Comment 2 - Web bytes persist cheyyali
   Future<void> saveWebImageBytes({
     required String requestId,
     required Uint8List bytes,
+    String? userId,
   }) async {
-    await _saveString(_webImageKey(requestId), base64Encode(bytes));
+    await _saveString(_webImageKey(requestId, userId), base64Encode(bytes));
   }
 
-  Future<Uint8List?> loadWebImageBytes(String requestId) async {
+  Future<Uint8List?> loadWebImageBytes(
+    String requestId, {
+    String? userId,
+  }) async {
     late final String? encoded;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      encoded = prefs.getString(_webImageKey(requestId));
+      encoded = prefs.getString(_webImageKey(requestId, userId)) ??
+          (userId == null
+              ? null
+              : prefs.getString(_webImageKey(requestId, null)));
     } catch (_) {
       throw const StorageException('storageFailed');
     }
@@ -90,9 +97,15 @@ class DraftStorageService {
     }
   }
 
-  Future<void> deleteWebImageBytes(String requestId) async {
+  Future<void> deleteWebImageBytes(
+    String requestId, {
+    String? userId,
+  }) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_webImageKey(requestId));
+    await prefs.remove(_webImageKey(requestId, userId));
+    if (userId != null) {
+      await prefs.remove(_webImageKey(requestId, null));
+    }
   }
 
   // Picker nunchi vachina temp file ni private folder ki copy cheyyali
@@ -100,21 +113,24 @@ class DraftStorageService {
   Future<String> copyToPrivateStorage({
     required String sourcePath,
     required String requestId,
+    String? mimeType,
+    String? userId,
   }) async {
     if (requestId.isEmpty) {
       throw const StorageException('storageFailed');
     }
 
-    // ✅ FIX Comment 2 - Web lo blob URL return cheyyakudadhu
-    // Bytes teesi persist chesi, stable private key return cheyyali
-    // Reload ayina ade requestId tho bytes recover avuthayi
     if (_isWeb) {
       try {
         final Uint8List bytes = await XFile(sourcePath).readAsBytes();
         if (bytes.isEmpty) {
           throw const StorageException('fileUnreadable');
         }
-        await saveWebImageBytes(requestId: requestId, bytes: bytes);
+        await saveWebImageBytes(
+          requestId: requestId,
+          bytes: bytes,
+          userId: userId,
+        );
         return 'web-private://$requestId';
       } on StorageException {
         rethrow;
@@ -129,10 +145,10 @@ class DraftStorageService {
         throw const StorageException('fileUnreadable');
       }
       final Directory dir = await _privateDir();
-      final String ext = p.extension(sourcePath).toLowerCase();
+      final String ext = mimeType == null
+          ? p.extension(sourcePath).toLowerCase()
+          : extensionForMimeType(mimeType);
 
-      // ✅ FIX - HEIC ni .jpg ani marchakudadhu
-      // Backend only PNG / JPEG / WEBP, migilina vi ikkade reject
       if (ext != '.jpg' && ext != '.jpeg' && ext != '.png' && ext != '.webp') {
         throw const StorageException('invalidFile');
       }
@@ -150,9 +166,22 @@ class DraftStorageService {
     }
   }
 
+  @visibleForTesting
+  static String extensionForMimeType(String mimeType) {
+    switch (mimeType.toLowerCase()) {
+      case 'image/jpeg':
+        return '.jpg';
+      case 'image/png':
+        return '.png';
+      case 'image/webp':
+        return '.webp';
+      default:
+        throw const StorageException('invalidFile');
+    }
+  }
+
   // Draft metadata ni local lo save cheyyali
   Future<void> saveDraft(PrescriptionDraft draft) async {
-    // ✅ FIX Comment 3 - Empty userId tho local entry create cheyyakudadhu
     if (draft.userId.isEmpty || draft.patientId.isEmpty) {
       throw const StorageException('profileNotLoaded');
     }
@@ -170,7 +199,6 @@ class DraftStorageService {
 
   // AC4 - Ee user vi matrame return cheyyali
   Future<List<PrescriptionDraft>> loadDraftsForUser(String userId) async {
-    // ✅ FIX Comment 3 - Empty userId ayithe em load cheyyakudadhu
     if (userId.isEmpty) return [];
 
     late final SharedPreferences prefs;
@@ -182,12 +210,13 @@ class DraftStorageService {
       throw const StorageException('storageFailed');
     }
     if (json == null || json.isEmpty) return [];
-    late final List<PrescriptionDraft> drafts;
+    late final List<dynamic> entries;
     try {
-      final List<dynamic> list = jsonDecode(json) as List<dynamic>;
-      drafts = list
-          .map((e) => PrescriptionDraft.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final dynamic decoded = jsonDecode(json);
+      if (decoded is! List<dynamic>) {
+        throw const FormatException('Draft metadata is not a list');
+      }
+      entries = decoded;
     } catch (_) {
       throw const StorageException('storageFailed');
     }
@@ -195,10 +224,20 @@ class DraftStorageService {
     // AC6 - Preserve web metadata when image bytes are missing so the draft
     // remains visible and can be explicitly deleted instead of disappearing.
     final List<PrescriptionDraft> valid = [];
-    for (final PrescriptionDraft draft in drafts) {
+    for (final dynamic entry in entries) {
+      late final PrescriptionDraft draft;
+      try {
+        if (entry is! Map) continue;
+        draft = PrescriptionDraft.fromJson(Map<String, dynamic>.from(entry));
+      } catch (_) {
+        continue;
+      }
       if (draft.userId != userId) continue;
       if (_isWeb) {
-        final Uint8List? bytes = await loadWebImageBytes(draft.requestId);
+        final Uint8List? bytes = await loadWebImageBytes(
+          draft.requestId,
+          userId: userId,
+        );
         if (bytes != null && bytes.isNotEmpty) {
           valid.add(draft);
         } else {
@@ -261,7 +300,7 @@ class DraftStorageService {
     }
     if (_isWeb) {
       try {
-        await deleteWebImageBytes(requestId);
+        await deleteWebImageBytes(requestId, userId: userId);
       } catch (e) {
         debugPrint('Could not remove deleted prescription image: $e');
       }

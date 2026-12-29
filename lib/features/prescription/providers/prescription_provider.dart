@@ -85,23 +85,17 @@ class PrescriptionProvider extends ChangeNotifier {
 
   bool _shouldSyncOnLoad(PrescriptionDraft draft) {
     if (draft.status == DraftStatus.queued ||
-        draft.status == DraftStatus.uploading ||
-        draft.status == DraftStatus.scanning) {
+        draft.status == DraftStatus.uploading) {
       return true;
     }
-    return draft.status == DraftStatus.failed &&
-        const <String>{
-          'draftCreateFailed',
-          'draftFetchFailed',
-          'notSignedIn',
-          'uploadFailed',
-        }.contains(draft.errorKey);
+    return draft.status == DraftStatus.scanning &&
+        DateTime.now().difference(draft.updatedAt) >=
+            const Duration(minutes: 1);
   }
 
   String? _mimeForPath(String path) {
     final String lower = path.toLowerCase();
     if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.webp')) return 'image/webp';
     if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
       return 'image/jpeg';
     }
@@ -109,10 +103,10 @@ class PrescriptionProvider extends ChangeNotifier {
   }
 
   Future<Uint8List?> loadWebImageBytes(String requestId) =>
-      _storage.loadWebImageBytes(requestId);
+      _storage.loadWebImageBytes(requestId, userId: _activeUserId);
 
-  Future<void> _deleteWebBytes(String requestId) =>
-      _storage.deleteWebImageBytes(requestId);
+  Future<void> _deleteWebBytes(String requestId, String userId) =>
+      _storage.deleteWebImageBytes(requestId, userId: userId);
 
   Future<void> loadDrafts(String userId) async {
     final String? requestedUserId = userId.isEmpty ? null : userId;
@@ -339,6 +333,7 @@ class PrescriptionProvider extends ChangeNotifier {
         await _storage.saveWebImageBytes(
           requestId: requestId,
           bytes: bytes,
+          userId: userId,
         );
         if (!_isCurrent(generation, userId)) return null;
         privatePath = 'web-private://$requestId';
@@ -347,6 +342,8 @@ class PrescriptionProvider extends ChangeNotifier {
         privatePath = await _storage.copyToPrivateStorage(
           sourcePath: path,
           requestId: requestId,
+          mimeType: mime,
+          userId: userId,
         );
         copiedFilePath = privatePath;
         if (!_isCurrent(generation, userId)) return null;
@@ -388,7 +385,7 @@ class PrescriptionProvider extends ChangeNotifier {
     } finally {
       if (webImageMayExist && !metadataSaved) {
         try {
-          await _deleteWebBytes(requestId);
+          await _deleteWebBytes(requestId, userId);
         } catch (e) {
           debugPrint('Could not remove uncommitted prescription image: $e');
         }
@@ -422,6 +419,14 @@ class PrescriptionProvider extends ChangeNotifier {
     }
     final dynamic nested = data['data'];
     if (nested is Map<String, dynamic>) return _extractOcrStatus(nested);
+    return null;
+  }
+
+  String? _extractImagePath(Map<String, dynamic> data) {
+    final dynamic direct = data['image_path'];
+    if (direct is String && direct.isNotEmpty) return direct;
+    final dynamic nested = data['data'];
+    if (nested is Map<String, dynamic>) return _extractImagePath(nested);
     return null;
   }
 
@@ -526,27 +531,23 @@ class PrescriptionProvider extends ChangeNotifier {
           _setLoading(false);
           return true;
         }
-        final DraftStatus? ocrStatus = _mapOcrStatus(_extractOcrStatus(server));
+        final String? serverOcrStatus = _extractOcrStatus(server);
+        final DraftStatus? ocrStatus = _mapOcrStatus(serverOcrStatus);
         if (ocrStatus != null) {
-          current = current.copyWith(
-            status: ocrStatus,
-            updatedAt: DateTime.now(),
-            clearError: true,
-          );
-          await _storage.saveDraft(current);
-          if (!_isCurrent(generation, current.userId)) return false;
-          _setDrafts(_replace(current));
-          notifyListeners();
-          _setLoading(false);
-          return true;
+          return await _persistStage(current, ocrStatus, generation);
         }
-        final dynamic serverImagePath = server['image_path'];
-        if (serverImagePath is String && serverImagePath.isNotEmpty) {
-          return await _startAndPersistOcr(
-            current,
-            current.draftId,
-            generation,
-          );
+        if (_extractImagePath(server) != null) {
+          if (serverOcrStatus == 'not_started') {
+            return await _startAndPersistOcr(
+              current,
+              current.draftId,
+              generation,
+            );
+          }
+          return await _persistStage(current, DraftStatus.scanning, generation);
+        }
+        if (current.status == DraftStatus.scanning) {
+          return await _persistStage(current, DraftStatus.scanning, generation);
         }
       }
       if (_isWeb) {
@@ -581,11 +582,7 @@ class PrescriptionProvider extends ChangeNotifier {
       if (e.errorKey == 'imageAlreadyUploaded') {
         if (_isStaleFailure(current)) return false;
         try {
-          return await _startAndPersistOcr(
-            current,
-            current.draftId,
-            generation,
-          );
+          return await _reconcileUploadedDraft(current, generation);
         } on StorageException catch (storageError) {
           if (_isCurrent(generation, current.userId)) {
             _setError(storageError.errorKey);
@@ -631,8 +628,19 @@ class PrescriptionProvider extends ChangeNotifier {
     int generation,
   ) async {
     if (draftId == null || !_isCurrent(generation, draft.userId)) return false;
-    final Map<String, dynamic> server = await _api.getDraft(draftId: draftId);
+    final Map<String, dynamic> server = await _api.getDraft(
+      draftId: draftId,
+      includeOcr: true,
+    );
     if (!_isCurrent(generation, draft.userId)) return false;
+    final String? ocrStatus = _extractOcrStatus(server);
+    final DraftStatus? currentStage = _mapOcrStatus(ocrStatus);
+    if (currentStage != null) {
+      return _persistStage(draft, currentStage, generation);
+    }
+    if (ocrStatus != 'not_started') {
+      return _persistStage(draft, DraftStatus.scanning, generation);
+    }
     final int? version = _extractVersion(server);
     if (version == null) {
       throw const DraftApiException('draftFetchFailed');
@@ -650,6 +658,38 @@ class PrescriptionProvider extends ChangeNotifier {
     if (!_isCurrent(generation, draft.userId)) return false;
     final DraftStatus status =
         _mapOcrStatus(_extractOcrStatus(projection)) ?? DraftStatus.scanning;
+    return _persistStage(draft, status, generation);
+  }
+
+  Future<bool> _reconcileUploadedDraft(
+    PrescriptionDraft draft,
+    int generation,
+  ) async {
+    final String? draftId = draft.draftId;
+    if (draftId == null || !_isCurrent(generation, draft.userId)) return false;
+    final Map<String, dynamic> server = await _api.getDraft(
+      draftId: draftId,
+      includeOcr: true,
+    );
+    if (!_isCurrent(generation, draft.userId)) return false;
+    if (_isSavedServerStatus(_extractStatus(server))) {
+      return _persistStage(draft, DraftStatus.saved, generation);
+    }
+    final String? ocrStatus = _extractOcrStatus(server);
+    final DraftStatus? stage = _mapOcrStatus(ocrStatus);
+    if (stage != null) return _persistStage(draft, stage, generation);
+    if (_extractImagePath(server) != null && ocrStatus == 'not_started') {
+      return _startAndPersistOcr(draft, draftId, generation);
+    }
+    return _persistStage(draft, DraftStatus.scanning, generation);
+  }
+
+  Future<bool> _persistStage(
+    PrescriptionDraft draft,
+    DraftStatus status,
+    int generation,
+  ) async {
+    if (!_isCurrent(generation, draft.userId)) return false;
     final PrescriptionDraft updated = draft.copyWith(
       status: status,
       updatedAt: DateTime.now(),

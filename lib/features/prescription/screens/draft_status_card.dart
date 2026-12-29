@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/prescription_draft.dart';
 import '../providers/prescription_provider.dart';
+import '../services/prescription_localization.dart';
 import '../widgets/prescription_draft_image.dart';
 
 class DraftStatusCard extends StatefulWidget {
@@ -31,6 +32,12 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final AuthProvider p = context.watch<AuthProvider>();
+    final PrescriptionProvider prescription =
+        context.watch<PrescriptionProvider>();
+    final bool retryInFlight = prescription.isOperationInFlight(
+      draft.userId,
+      draft.requestId,
+    );
     return Card(
       child: InkWell(
         onTap: widget.onTap,
@@ -53,7 +60,7 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
                       children: [
                         Expanded(
                           child: Text(
-                            _statusText(p, draft.status),
+                            p.t(draft.status.localizationKey),
                             style: Theme.of(context)
                                 .textTheme
                                 .titleSmall
@@ -70,7 +77,7 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            draft.status.name.toUpperCase(),
+                            p.t(draft.status.localizationKey),
                             style: Theme.of(context)
                                 .textTheme
                                 .labelSmall
@@ -102,14 +109,7 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
                         children: [
                           if (draft.errorKey != 'imageNotFound')
                             FilledButton.tonal(
-                              onPressed: context
-                                      .read<PrescriptionProvider>()
-                                      .isOperationInFlight(
-                                        draft.userId,
-                                        draft.requestId,
-                                      )
-                                  ? null
-                                  : widget.onRetry,
+                              onPressed: retryInFlight ? null : widget.onRetry,
                               child: Text(p.t('retry')),
                             ),
                           if (draft.status == DraftStatus.failed) ...[
@@ -168,23 +168,6 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
     }
   }
 
-  String _statusText(AuthProvider p, DraftStatus status) {
-    switch (status) {
-      case DraftStatus.queued:
-        return p.t('queued_for_upload');
-      case DraftStatus.uploading:
-        return p.t('uploading');
-      case DraftStatus.scanning:
-        return p.t('scanning_prescription');
-      case DraftStatus.reviewRequired:
-        return p.t('review_required');
-      case DraftStatus.saved:
-        return p.t('saved_status');
-      case DraftStatus.failed:
-        return p.t('upload_failed');
-    }
-  }
-
   String _dateText(DateTime dt) {
     final String d = dt.day.toString().padLeft(2, '0');
     final String m = dt.month.toString().padLeft(2, '0');
@@ -194,43 +177,6 @@ class _DraftStatusCardState extends State<DraftStatusCard> {
   }
 
   String _errorText(AuthProvider p, String key) {
-    switch (key) {
-      case 'imageAlreadyUploaded':
-        return p.t('image_already_uploaded');
-      case 'reviewRequiredFirst':
-        return p.t('review_required_first');
-      case 'imageRequired':
-        return p.t('image_required');
-      case 'idempotencyConflict':
-        return p.t('idempotency_conflict');
-      case 'fileTooLarge':
-        return p.t('file_too_large');
-      case 'invalidFile':
-        return p.t('invalid_file');
-      case 'notAuthorized':
-        return p.t('not_authorized');
-      case 'draftNotFound':
-        return p.t('draft_not_found');
-      case 'notSignedIn':
-        return p.t('not_signed_in');
-      case 'draftCreateFailed':
-        return p.t('draft_create_failed');
-      case 'uploadFailed':
-        return p.t('upload_failed');
-      case 'reviewFailed':
-        return p.t('review_failed');
-      case 'confirmFailed':
-        return p.t('confirm_failed');
-      case 'storageFull':
-        return p.t('storage_full');
-      case 'imageNotFound':
-        return p.t('image_not_found');
-      case 'profileNotLoaded':
-        return p.t('not_signed_in');
-      case 'draftConflict':
-        return p.t('something_went_wrong');
-      default:
-        return p.t('something_went_wrong');
-    }
+    return p.t(PrescriptionLocalization.errorKey(key));
   }
 }

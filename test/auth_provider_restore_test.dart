@@ -33,7 +33,8 @@ void main() {
     provider.dispose();
   });
 
-  test('does not create a profile from phone when the cache is missing', () async {
+  test('does not create a profile from phone when the cache is missing',
+      () async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('saved_user_id', 'user-1');
     await prefs.setString('saved_phone', '5551000000');
@@ -85,6 +86,36 @@ void main() {
     provider.dispose();
   });
 
+  test('requestRole clears prescription state when getMe changes accounts',
+      () async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString('saved_user_id', 'user-1');
+    bool clearedPrescriptionState = false;
+    final Map<String, dynamic> newProfile = {
+      'userId': 'user-2',
+      'phone': '5552000000',
+      'locale': 'en',
+      'requestedRole': 'Patient',
+      'effectiveRoles': ['patient'],
+      'isApproved': true,
+    };
+    final AuthProvider provider = AuthProvider(
+      service: _FakeAuthService(getMeHandler: () async => newProfile),
+      profileCache: _MemoryProfileCache(_profile('user-1')),
+    )
+      ..profile = null
+      ..onClearPrescriptionState = () async {
+        clearedPrescriptionState = true;
+      };
+
+    expect(await provider.requestRole('Doctor'), isTrue);
+
+    expect(clearedPrescriptionState, isTrue);
+    expect(provider.profile?.userId, 'user-2');
+    expect(prefs.getString('saved_user_id'), 'user-2');
+    provider.dispose();
+  });
+
   test('clears cached profile on successful sign-out', () async {
     final cache = _MemoryProfileCache(_profile('user-1'));
     final provider = AuthProvider(
@@ -131,6 +162,13 @@ class _FakeAuthService extends AuthService {
     if (verifyOtpHandler != null) return verifyOtpHandler!();
     throw UnimplementedError();
   }
+
+  @override
+  Future<void> updatePreferences({
+    required String userId,
+    String? locale,
+    String? requestedRole,
+  }) async {}
 
   @override
   Future<bool> signOut(String? userId) async => signOutResult;

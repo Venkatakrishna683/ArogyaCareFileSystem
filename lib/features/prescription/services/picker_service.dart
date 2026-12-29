@@ -19,8 +19,6 @@ class PrescriptionPickerService {
   static const int maxFileSize = 5 * 1024 * 1024;
 
   Future<XFile?> pickFromCamera() async {
-    // ✅ FIX - Web / Chrome lo Camera picker work avvadu
-    // pickerFailed kakunda clear ga cameraUnavailable ivvali - AC2
     if (kIsWeb) {
       throw const PickerException('cameraUnavailable');
     }
@@ -77,10 +75,8 @@ class PrescriptionPickerService {
     }
   }
 
-  // Android lo app kill ayina / picker interrupt ayina - F04 picker interruption
-  // ✅ FIX Comment 4 - Idhi provider loadDrafts() nunchi call avuthundhi
+  // Recover a picker result if Android interrupted the app.
   Future<XFile?> retrieveLostData() async {
-    // ✅ FIX - Web lo retrieveLostData work avvadu - call cheyyakudadhu
     if (kIsWeb) return null;
     try {
       final LostDataResponse response = await _picker.retrieveLostData();
@@ -97,20 +93,11 @@ class PrescriptionPickerService {
   }
 
   Future<void> _validate(XFile file) async {
-    // ✅ FIX - Web lo file.path = blob:... - extension undadhu
-    // file.name lo matrame real name + extension untundhi
     final String nameToCheck =
         kIsWeb ? file.name.toLowerCase() : file.path.toLowerCase();
 
-    // ✅ FIX Comment 2 - HEIC allow cheyyakudadhu
-    // Backend M1-03 only PNG / JPEG / WEBP accept chesthundhi
-    // HEIC ni .jpg ani pampithe MIME mismatch tho 422 vasthundhi
-    final bool isImage = nameToCheck.endsWith('.jpg') ||
-        nameToCheck.endsWith('.jpeg') ||
-        nameToCheck.endsWith('.png') ||
-        nameToCheck.endsWith('.webp');
-
-    if (!isImage) {
+    // Accept only formats that the capture flow can identify and label safely.
+    if (!isSupportedImageName(nameToCheck)) {
       throw const PickerException('invalidFile');
     }
 
@@ -121,5 +108,13 @@ class PrescriptionPickerService {
     if (size > maxFileSize) {
       throw const PickerException('fileTooLarge');
     }
+  }
+
+  @visibleForTesting
+  static bool isSupportedImageName(String name) {
+    final String lower = name.toLowerCase();
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png');
   }
 }

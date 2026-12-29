@@ -13,6 +13,23 @@ enum DraftStatus {
 }
 
 extension DraftStatusX on DraftStatus {
+  String get localizationKey {
+    switch (this) {
+      case DraftStatus.queued:
+        return 'queued_for_upload';
+      case DraftStatus.uploading:
+        return 'uploading';
+      case DraftStatus.scanning:
+        return 'scanning_prescription';
+      case DraftStatus.reviewRequired:
+        return 'review_required';
+      case DraftStatus.saved:
+        return 'saved_status';
+      case DraftStatus.failed:
+        return 'upload_failed';
+    }
+  }
+
   String get value {
     switch (this) {
       case DraftStatus.queued:
@@ -53,8 +70,7 @@ class PrescriptionDraft {
   // AC7 - Stable client request ID - Idempotency-Key ga vadali
   final String requestId;
 
-  // ✅ FIX - Old code lo draft.id ani vadithe error rakunda
-  // id = requestId - Backend draftId tho confuse cheyyakudadhu
+  // Local requestId is stable across retries and remains the primary key.
   String get id => requestId;
 
   // M1-03 Backend nunchi vache draftId - null ante backend ki inka create avvaledu

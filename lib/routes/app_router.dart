@@ -19,7 +19,6 @@ import '../features/prescription/screens/capture_screen.dart';
 import '../features/prescription/screens/upload_status_screen.dart';
 
 class AppRouter {
-  // ✅ FIX Comment 3 - Identifier guard
   // Profile load avvakapothe / userId empty ayithe
   // capture / queue open avvakudadhu, login ki redirect cheyyali
   // Empty patientId tho API request / local draft create avvakudadhu
@@ -71,10 +70,10 @@ class AppRouter {
 
         // ✅ M1-04 - Capture + Queue
         // userId / patientId - AuthProvider profile nunchi
-        // ProfileModel lo field peru userId, patientId ga ade vaduthunnam
+        // The current M1-03 contract uses profile.userId as patientId.
+        // Confirm with the backend owner whether that mapping is universal.
         GoRoute(
           path: '/capture',
-          // ✅ FIX - Builder kanna mundhe guard run avuthundhi
           redirect: _guardPrescriptionRoute,
           builder: (c, s) {
             final auth = Provider.of<AuthProvider>(c, listen: false);

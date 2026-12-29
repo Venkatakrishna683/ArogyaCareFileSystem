@@ -189,13 +189,25 @@ class AuthService {
       throw Exception('WRONG_CODE');
     }
     final String refreshToken = (map['refresh_token'] as String? ?? '').trim();
-    if (refreshToken.isEmpty) throw Exception('NOT_SIGNED_IN');
-    try {
-      await _client.auth.setSession(refreshToken);
-    } catch (_) {
-      throw Exception('NOT_SIGNED_IN');
+    final String? currentPhone = _client.auth.currentUser?.phone;
+    final bool currentSessionMatchesPhone =
+        currentPhone != null && phone10(currentPhone) == p10;
+    if (refreshToken.isNotEmpty) {
+      try {
+        await _client.auth.setSession(refreshToken);
+      } catch (_) {
+        throw Exception('NOT_SIGNED_IN');
+      }
+    } else if (!currentSessionMatchesPhone) {
+      // The M1-01 response does not document refresh_token as required. Do not
+      // reuse a prior user's session when this verified phone has no session.
+      try {
+        await _client.auth.signOut();
+      } catch (_) {}
     }
-    final token = await _ensureSupabaseSession();
+    final token = refreshToken.isNotEmpty || currentSessionMatchesPhone
+        ? await _ensureSupabaseSession()
+        : null;
     final hasSession = token != null && token.isNotEmpty;
     Map<String, dynamic>? realProfile;
     if (hasSession) {

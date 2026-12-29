@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../auth/providers/auth_provider.dart';
 import '../providers/prescription_provider.dart';
+import '../services/prescription_localization.dart';
 
 class CaptureScreen extends StatefulWidget {
   final String userId;
@@ -185,52 +186,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   String _errorText(AuthProvider p, String key) {
-    switch (key) {
-      case 'cameraDenied':
-        return p.t('camera_permission_denied');
-      case 'galleryDenied':
-        return p.t('gallery_permission_denied');
-      case 'galleryCancelled':
-        return p.t('gallery_cancelled');
-      case 'cameraUnavailable':
-        return p.t('camera_unavailable');
-      case 'cropFailed':
-        return p.t('crop_failed');
-      case 'pickerFailed':
-        return p.t('picker_failed');
-      case 'invalidFile':
-        return p.t('invalid_file');
-      case 'fileTooLarge':
-        return p.t('file_too_large');
-      case 'storageFull':
-        return p.t('storage_full');
-      case 'storageFailed':
-      case 'fileUnreadable':
-        return p.t('storage_failed');
-      case 'notSignedIn':
-        return p.t('not_signed_in');
-      case 'notAuthorized':
-        return p.t('not_authorized');
-      case 'draftNotFound':
-        return p.t('draft_not_found');
-      case 'draftCreateFailed':
-        return p.t('draft_create_failed');
-      case 'uploadFailed':
-        return p.t('upload_failed');
-      case 'reviewFailed':
-        return p.t('review_failed');
-      case 'confirmFailed':
-        return p.t('confirm_failed');
-      case 'reviewRequiredFirst':
-        return p.t('review_required_first');
-      case 'imageAlreadyUploaded':
-        return p.t('image_already_uploaded');
-      case 'imageRequired':
-        return p.t('image_required');
-      case 'idempotencyConflict':
-        return p.t('idempotency_conflict');
-      default:
-        return p.t('something_went_wrong');
-    }
+    return p.t(PrescriptionLocalization.errorKey(key));
   }
 }
